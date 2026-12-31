@@ -1,0 +1,26 @@
+{$APP_DOMAIN:rolepulse.app} {
+    encode gzip zstd
+
+    request_body {
+        max_size 12MB
+    }
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    reverse_proxy ai-job-finder:8765 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+        header_up Host {host}
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

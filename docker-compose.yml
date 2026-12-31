@@ -1,15 +1,19 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: ai-job-finder-db
+    container_name: rolepulse-db
     environment:
-      POSTGRES_DB: "${POSTGRES_DB:-ai_job_finder}"
-      POSTGRES_USER: "${POSTGRES_USER:-aijf}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-aijf_change_me}"
+      POSTGRES_DB: "${POSTGRES_DB:-rolepulse}"
+      POSTGRES_USER: "${POSTGRES_USER:-rolepulse}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in .env}"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      - rolepulse_net
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aijf} -d ${POSTGRES_DB:-ai_job_finder}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rolepulse} -d ${POSTGRES_DB:-rolepulse}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -17,7 +21,7 @@ services:
 
   ai-job-finder:
     build: .
-    container_name: ai-job-finder
+    container_name: rolepulse-app
     depends_on:
       db:
         condition: service_healthy
@@ -27,18 +31,42 @@ services:
       - path: .env
         required: false
     environment:
+      APP_NAME: "${APP_NAME:-RolePulse}"
+      APP_DOMAIN: "${APP_DOMAIN:-rolepulse.app}"
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-}"
       JOB_FINDER_HOST: "0.0.0.0"
       JOB_FINDER_ALLOW_REMOTE_BIND: "1"
+      JOB_FINDER_ALLOWED_HOSTS: "${JOB_FINDER_ALLOWED_HOSTS:-rolepulse.app}"
+      JOB_FINDER_TRUST_PROXY: "${JOB_FINDER_TRUST_PROXY:-0}"
       JOB_FINDER_PORT: "8765"
       JOB_FINDER_REFRESH_INTERVAL: "${JOB_FINDER_REFRESH_INTERVAL:-3600}"
       JOB_FINDER_AUTH_REQUIRED: "${JOB_FINDER_AUTH_REQUIRED:-1}"
-      DATABASE_URL: "postgresql://${POSTGRES_USER:-aijf}:${POSTGRES_PASSWORD:-aijf_change_me}@db:5432/${POSTGRES_DB:-ai_job_finder}"
+      JOB_FINDER_ALLOW_REGISTRATION: "${JOB_FINDER_ALLOW_REGISTRATION:-1}"
+      JOB_FINDER_COOKIE_SECURE: "${JOB_FINDER_COOKIE_SECURE:-0}"
+      JOB_FINDER_ALLOW_LOCAL_LLM_URLS: "${JOB_FINDER_ALLOW_LOCAL_LLM_URLS:-0}"
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-rolepulse}:${POSTGRES_PASSWORD:?Set a strong POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-rolepulse}"
+      GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+      GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+      LINKEDIN_OAUTH_CLIENT_ID: "${LINKEDIN_OAUTH_CLIENT_ID:-}"
+      LINKEDIN_OAUTH_CLIENT_SECRET: "${LINKEDIN_OAUTH_CLIENT_SECRET:-}"
+      FACEBOOK_OAUTH_CLIENT_ID: "${FACEBOOK_OAUTH_CLIENT_ID:-}"
+      FACEBOOK_OAUTH_CLIENT_SECRET: "${FACEBOOK_OAUTH_CLIENT_SECRET:-}"
     volumes:
       - ./resumes:/app/resumes
       - ./config:/app/config
       - ./data:/app/data
       - ./reports:/app/reports
+    networks:
+      - rolepulse_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     restart: unless-stopped
+
+networks:
+  rolepulse_net:
+    driver: bridge
 
 volumes:
   pgdata:

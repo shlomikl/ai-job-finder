@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from job_finder.auth import AuthError, AuthRateLimitError, AuthStore
-from job_finder.config import configure_logging, load_app_config
+from job_finder.config import APP_DEFAULT_DOMAIN, APP_NAME, configure_logging, load_app_config
 from job_finder.gemini_client import (
     DEFAULT_SETTINGS_PATH,
     GeminiAPIError,
@@ -36,6 +36,14 @@ from job_finder.llm_client import (
     get_llm_status,
     resolve_active_provider,
     save_llm_settings,
+)
+from job_finder.oauth_providers import (
+    OAUTH_PROVIDERS,
+    OAuthConfig,
+    OAuthError,
+    OAuthStateStore,
+    build_authorize_url,
+    exchange_code_and_fetch_profile,
 )
 from job_finder.models import SearchPreferences
 from job_finder.pipeline import DEFAULT_LAST_RUN_PATH, run_pipeline
@@ -55,10 +63,34 @@ from job_finder.resume_parser import (
     read_resume_text,
 )
 
-MAX_JSON_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB for base64 PDF/DOCX uploads
+DEFAULT_MAX_JSON_BYTES = 1 * 1024 * 1024  # 1 MiB for standard API JSON payloads
+MAX_UPLOAD_JSON_BYTES = 10 * 1024 * 1024  # 10 MiB for base64 PDF/DOCX uploads
+MAX_JSON_BODY_BYTES = DEFAULT_MAX_JSON_BYTES
 MAX_UPLOAD_RAW_BYTES = 8 * 1024 * 1024  # 8 MiB raw resume file limit
 WEB_ASSETS_DIR = Path(__file__).resolve().parent / "web_assets"
 UPLOADS_DIR = Path("data") / "uploads"
+
+
+def _safe_next_path(raw: str | None) -> str:
+    val = (raw or "").strip()
+    if (
+        not val
+        or not val.startswith("/")
+        or val.startswith("//")
+        or "\\" in val
+        or any(ch in val for ch in ("\r", "\n", "\x00"))
+    ):
+        return "/"
+    return val
+
+
+def _validate_upload_magic_bytes(ext: str, file_bytes: bytes) -> None:
+    if ext == ".pdf" and not file_bytes.startswith(b"%PDF-"):
+        raise ValueError("Uploaded file does not appear to be a valid PDF document.")
+    if ext == ".docx" and not file_bytes.startswith(b"PK\x03\x04"):
+        raise ValueError("Uploaded file does not appear to be a valid DOCX archive.")
+    if ext in {".txt", ".md"} and b"\x00" in file_bytes:
+        raise ValueError("Uploaded text/markdown resume must not contain binary null bytes.")
 
 _CONTENT_TYPE_MAP = {
     ".html": "text/html; charset=utf-8",
@@ -122,32 +154,86 @@ def _build_handler_class(
     auth_required: bool = False,
     allow_registration: bool = True,
     cookie_secure: bool = False,
+    app_name: str = APP_NAME,
+    app_domain: str = APP_DEFAULT_DOMAIN,
+    public_base_url: str = "",
+    trust_proxy: bool = False,
+    allow_local_llm_urls: bool = True,
+    oauth_config: OAuthConfig | None = None,
+    oauth_state_store: OAuthStateStore | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     start_ts = started_at_monotonic if started_at_monotonic is not None else time.monotonic()
-    cookie_name = "aijf_session"
+    cookie_name = "__Host-rolepulse_session" if cookie_secure else "rolepulse_session"
+    legacy_cookie_names = ("aijf_session",)
+    oauth_state_cookie_name = "__Host-rolepulse_oauth_state" if cookie_secure else "rolepulse_oauth_state"
+    resolved_oauth_config = oauth_config if oauth_config is not None else OAuthConfig()
+    resolved_oauth_states = oauth_state_store if oauth_state_store is not None else OAuthStateStore()
+    clean_public_base = (public_base_url or "").strip().rstrip("/")
+    public_netloc = urllib.parse.urlsplit(clean_public_base).netloc.lower() if clean_public_base else ""
     extra_allowed_hosts = {
         h.strip().lower()
         for h in (os.environ.get("JOB_FINDER_ALLOWED_HOSTS") or "").split(",")
-        if h.strip()
+        if h.strip() and h.strip() != "*"
     }
-    _public_get_paths = {"/login", "/register", "/api/health", "/api/auth/me"}
-    _public_post_paths = {"/api/auth/login", "/api/auth/register", "/api/auth/logout"}
+    if allow_remote_bind and app_domain:
+        extra_allowed_hosts.add(app_domain.strip().lower())
+    if allow_remote_bind and public_netloc:
+        extra_allowed_hosts.add(public_netloc)
 
     class JobFinderHTTPHandler(BaseHTTPRequestHandler):
-        server_version = "AIJobFinderLocal/1.0"
+        server_version = "RolePulse"
+        sys_version = ""
+
+        def version_string(self) -> str:
+            return "RolePulse"
+
+        def setup(self) -> None:
+            super().setup()
+            try:
+                self.request.settimeout(30.0)
+            except OSError:
+                pass
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             # Keep server output concise and clean
             pass
 
+        def _client_ip(self) -> str:
+            if trust_proxy:
+                xff = (self.headers.get("X-Forwarded-For") or "").strip()
+                if xff:
+                    first = xff.split(",", 1)[0].strip()
+                    if first:
+                        return first
+            return str(self.client_address[0]) if self.client_address else ""
+
+        def _is_https_request(self) -> bool:
+            if cookie_secure:
+                return True
+            if trust_proxy:
+                xfp = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+                if xfp.split(",", 1)[0].strip() == "https":
+                    return True
+            return False
+
         def _send_security_headers(self) -> None:
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+            self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: https:; font-src 'self'; connect-src 'self'; "
+                "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+            )
+            self.send_header("Pragma", "no-cache")
+            if self._is_https_request():
+                self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 
-        def _is_allowed_host(self) -> bool:
-            host = (self.headers.get("Host") or "").strip().lower()
-            if not host:
-                return False
+        def _allowed_netlocs(self) -> set[str]:
             port = self.server.server_port
             allowed = {
                 f"127.0.0.1:{port}",
@@ -163,25 +249,37 @@ def _build_handler_class(
                 if bound_host and bound_host not in {"0.0.0.0", "::"}:
                     allowed.add(bound_host)
                     allowed.add(f"{bound_host}:{port}")
-                if "*" in extra_allowed_hosts:
-                    return True
-            return host in allowed
+            return allowed
+
+        def _is_allowed_host(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if not host:
+                return False
+            return host in self._allowed_netlocs()
 
         def _is_allowed_origin(self) -> bool:
+            sec_fetch = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if sec_fetch == "cross-site":
+                return False
+
+            allowed_schemes = {"http", "https"} if allow_remote_bind else {"http"}
+            allowed_netlocs = self._allowed_netlocs()
+
             origin = (self.headers.get("Origin") or "").strip()
-            if not origin:
-                return True
-            parsed = urllib.parse.urlsplit(origin)
-            scheme = parsed.scheme.lower()
-            netloc = parsed.netloc.lower()
-            port = self.server.server_port
-            allowed_netlocs = {
-                f"127.0.0.1:{port}",
-                f"localhost:{port}",
-            }
-            if allow_remote_bind:
-                allowed_netlocs.update(extra_allowed_hosts)
-            return scheme in {"http", "https"} if (allow_remote_bind and scheme == "https") else (scheme == "http") and netloc in allowed_netlocs
+            if origin:
+                parsed = urllib.parse.urlsplit(origin)
+                scheme = parsed.scheme.lower()
+                netloc = parsed.netloc.lower()
+                return (scheme in allowed_schemes) and (netloc in allowed_netlocs)
+
+            referer = (self.headers.get("Referer") or "").strip()
+            if referer:
+                parsed = urllib.parse.urlsplit(referer)
+                scheme = parsed.scheme.lower()
+                netloc = parsed.netloc.lower()
+                return (scheme in allowed_schemes) and (netloc in allowed_netlocs)
+
+            return True
 
         def _is_json_content_type(self) -> bool:
             ctype = (self.headers.get("Content-Type") or "").strip().lower()
@@ -207,7 +305,7 @@ def _build_handler_class(
             self.end_headers()
             self.wfile.write(raw)
 
-        def _extract_session_token(self) -> str | None:
+        def _extract_cookie(self, name: str) -> str | None:
             raw_cookie = self.headers.get("Cookie") or ""
             if not raw_cookie:
                 return None
@@ -216,18 +314,20 @@ def _build_handler_class(
                 jar.load(raw_cookie)
             except http.cookies.CookieError:
                 return None
-            morsel = jar.get(cookie_name)
+            morsel = jar.get(name)
             return morsel.value if morsel else None
+
+        def _extract_session_token(self) -> str | None:
+            return self._extract_cookie(cookie_name)
 
         def _current_user(self) -> dict[str, Any] | None:
             if auth_store is None:
                 return None
             return auth_store.get_user_by_session(self._extract_session_token())
 
-        def _set_session_cookie(self, token: str) -> None:
-            max_age = (auth_store.session_ttl_hours * 3600) if auth_store else 604800
+        def _set_cookie_header(self, name: str, value: str, *, max_age: int) -> None:
             parts = [
-                f"{cookie_name}={token}",
+                f"{name}={value}",
                 "HttpOnly",
                 "SameSite=Lax",
                 "Path=/",
@@ -237,17 +337,34 @@ def _build_handler_class(
                 parts.append("Secure")
             self.send_header("Set-Cookie", "; ".join(parts))
 
+        def _set_session_cookie(self, token: str) -> None:
+            max_age = (auth_store.session_ttl_hours * 3600) if auth_store else 604800
+            self._set_cookie_header(cookie_name, token, max_age=max_age)
+
         def _clear_session_cookie(self) -> None:
-            parts = [
-                f"{cookie_name}=",
-                "HttpOnly",
-                "SameSite=Lax",
-                "Path=/",
-                "Max-Age=0",
-            ]
-            if cookie_secure:
-                parts.append("Secure")
-            self.send_header("Set-Cookie", "; ".join(parts))
+            self._set_cookie_header(cookie_name, "", max_age=0)
+            for old_name in legacy_cookie_names:
+                self._set_cookie_header(old_name, "", max_age=0)
+
+        def _send_redirect(
+            self,
+            location: str,
+            *,
+            set_token: str | None = None,
+            set_oauth_state_cookie: str | None = None,
+            clear_oauth_state_cookie: bool = False,
+        ) -> None:
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header("Cache-Control", "no-store")
+            if set_token:
+                self._set_session_cookie(set_token)
+            if set_oauth_state_cookie:
+                self._set_cookie_header(oauth_state_cookie_name, set_oauth_state_cookie, max_age=600)
+            elif clear_oauth_state_cookie:
+                self._set_cookie_header(oauth_state_cookie_name, "", max_age=0)
+            self._send_security_headers()
+            self.end_headers()
 
         def _send_json_with_cookie(
             self,
@@ -272,13 +389,6 @@ def _build_handler_class(
             self._send_security_headers()
             self.end_headers()
             self.wfile.write(raw)
-
-        def _send_redirect(self, location: str) -> None:
-            self.send_response(HTTPStatus.FOUND)
-            self.send_header("Location", location)
-            self.send_header("Cache-Control", "no-store")
-            self._send_security_headers()
-            self.end_headers()
 
         def _resolve_context(self, user: dict[str, Any] | None) -> dict[str, Any]:
             if user is not None and auth_store is not None:
@@ -361,14 +471,15 @@ def _build_handler_class(
             self.end_headers()
             self.wfile.write(data)
 
-        def _read_json_body(self) -> dict[str, Any]:
+        def _read_json_body(self, *, max_bytes: int = DEFAULT_MAX_JSON_BYTES) -> dict[str, Any]:
             length_str = self.headers.get("Content-Length", "0")
             try:
                 length = int(length_str)
             except ValueError as exc:
                 raise ValueError("Invalid Content-Length header.") from exc
-            if length < 0 or length > MAX_JSON_BODY_BYTES:
-                raise ValueError("Request body exceeds maximum allowed size (1 MiB).")
+            if length < 0 or length > max_bytes:
+                limit_mb = max_bytes // (1024 * 1024)
+                raise ValueError(f"Request body exceeds maximum allowed size ({limit_mb} MiB).")
             if length == 0:
                 return {}
             raw = self.rfile.read(length).decode("utf-8")
@@ -378,6 +489,88 @@ def _build_handler_class(
             if not isinstance(parsed, dict):
                 raise ValueError("JSON body must be an object.")
             return parsed
+
+        def _oauth_redirect_uri(self, provider: str) -> str:
+            if clean_public_base:
+                return f"{clean_public_base}/auth/oauth/{provider}/callback"
+            scheme = "https" if self._is_https_request() else "http"
+            host = (self.headers.get("Host") or f"127.0.0.1:{self.server.server_port}").strip()
+            return f"{scheme}://{host}/auth/oauth/{provider}/callback"
+
+        def _handle_oauth_start(self, provider: str, query: str) -> None:
+            if provider not in OAUTH_PROVIDERS:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown OAuth provider."})
+                return
+            qs = urllib.parse.parse_qs(query)
+            next_path = _safe_next_path((qs.get("next") or ["/"])[0])
+            redirect_uri = self._oauth_redirect_uri(provider)
+            try:
+                state, binding_token, _verifier, challenge = resolved_oauth_states.create_state(
+                    provider,
+                    next_path,
+                    redirect_uri,
+                )
+                auth_url = build_authorize_url(
+                    provider,
+                    resolved_oauth_config,
+                    redirect_uri=redirect_uri,
+                    state=state,
+                    code_challenge=challenge,
+                )
+            except OAuthError as exc:
+                err_q = urllib.parse.quote(str(exc), safe="")
+                self._send_redirect(f"/login?oauth_error={err_q}")
+                return
+            self._send_redirect(auth_url, set_oauth_state_cookie=binding_token)
+
+        def _handle_oauth_callback(self, provider: str, query: str) -> None:
+            if provider not in OAUTH_PROVIDERS:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown OAuth provider."})
+                return
+            if auth_store is None:
+                self._send_redirect("/login?oauth_error=Authentication%20store%20unavailable.")
+                return
+            qs = urllib.parse.parse_qs(query)
+            if qs.get("error"):
+                desc = (qs.get("error_description") or qs.get("error") or ["OAuth sign-in cancelled."])[0]
+                err_q = urllib.parse.quote(str(desc)[:200], safe="")
+                self._send_redirect(f"/login?oauth_error={err_q}", clear_oauth_state_cookie=True)
+                return
+
+            state = (qs.get("state") or [""])[0].strip()
+            code = (qs.get("code") or [""])[0].strip()
+            cookie_binding = self._extract_cookie(oauth_state_cookie_name)
+            try:
+                st_data = resolved_oauth_states.consume_state(provider, state, cookie_binding)
+                profile = exchange_code_and_fetch_profile(
+                    provider,
+                    resolved_oauth_config,
+                    code=code,
+                    redirect_uri=st_data["redirect_uri"],
+                    code_verifier=st_data["code_verifier"],
+                )
+                user = auth_store.find_or_create_oauth_user(
+                    provider=profile["provider"],
+                    provider_user_id=profile["provider_user_id"],
+                    email=profile["email"],
+                    display_name=profile["display_name"],
+                    email_verified=bool(profile.get("email_verified", True)),
+                    avatar_url=str(profile.get("avatar_url") or ""),
+                    allow_registration=allow_registration,
+                )
+                # Prevent session fixation: revoke any prior session before issuing a new one
+                old_tok = self._extract_session_token()
+                if old_tok:
+                    auth_store.revoke_session(old_tok)
+                new_tok, _exp = auth_store.create_session(user["id"])
+                self._send_redirect(
+                    _safe_next_path(st_data.get("next_path")),
+                    set_token=new_tok,
+                    clear_oauth_state_cookie=True,
+                )
+            except (OAuthError, AuthError) as exc:
+                err_q = urllib.parse.quote(str(exc)[:240], safe="")
+                self._send_redirect(f"/login?oauth_error={err_q}", clear_oauth_state_cookie=True)
 
         def do_GET(self) -> None:  # noqa: N802
             if not self._is_allowed_host():
@@ -427,12 +620,27 @@ def _build_handler_class(
                 self._send_json(
                     HTTPStatus.OK,
                     {
+                        "app_name": app_name,
+                        "app_domain": app_domain,
                         "authenticated": user is not None,
                         "auth_required": auth_required,
                         "allow_registration": allow_registration,
+                        "oauth_providers": resolved_oauth_config.list_provider_statuses(),
                         "user": user,
                     },
                 )
+                return
+
+            if path.startswith("/auth/oauth/"):
+                m_start = re.fullmatch(r"/auth/oauth/([a-z]+)/start", path)
+                if m_start:
+                    self._handle_oauth_start(m_start.group(1), parsed.query)
+                    return
+                m_cb = re.fullmatch(r"/auth/oauth/([a-z]+)/callback", path)
+                if m_cb:
+                    self._handle_oauth_callback(m_cb.group(1), parsed.query)
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown OAuth endpoint."})
                 return
 
             if path in {"/login", "/register"}:
@@ -520,8 +728,9 @@ def _build_handler_class(
                 payload: dict[str, Any] = {
                     "preferences": prefs.to_dict(),
                     "is_resume_only": prefs.is_resume_only(),
-                    "preferences_path": str(u_prefs),
                 }
+                if user is None:
+                    payload["preferences_path"] = str(u_prefs)
                 if warning:
                     payload["warning"] = warning
                 self._send_json(HTTPStatus.OK, payload)
@@ -555,17 +764,29 @@ def _build_handler_class(
                     self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Auth store unavailable."})
                     return
                 try:
+                    client_ip = self._client_ip()
+                    auth_store.check_registration_rate_limit(client_ip)
                     body = self._read_json_body()
+                    auth_store.record_registration_attempt(client_ip)
                     new_user = auth_store.register_user(
                         email=str(body.get("email") or ""),
                         password=str(body.get("password") or ""),
                         display_name=str(body.get("display_name") or ""),
                     )
+                    old_tok = self._extract_session_token()
+                    if old_tok:
+                        auth_store.revoke_session(old_tok)
                     token, _exp = auth_store.create_session(new_user["id"])
                     self._send_json_with_cookie(
                         HTTPStatus.CREATED,
                         {"status": "ok", "user": new_user},
                         set_token=token,
+                    )
+                except AuthRateLimitError as exc:
+                    self._send_json_with_cookie(
+                        exc.status_code,
+                        {"error": str(exc), "code": exc.code, "retry_after": exc.retry_after},
+                        extra_headers={"Retry-After": str(exc.retry_after)},
                     )
                 except AuthError as exc:
                     self._send_json(exc.status_code, {"error": str(exc), "code": exc.code})
@@ -579,12 +800,16 @@ def _build_handler_class(
                     return
                 try:
                     body = self._read_json_body()
-                    client_ip = str(self.client_address[0]) if self.client_address else ""
+                    client_ip = self._client_ip()
                     authed = auth_store.authenticate(
                         email=str(body.get("email") or ""),
                         password=str(body.get("password") or ""),
                         client_ip=client_ip,
                     )
+                    # Session fixation defense: revoke any existing session cookie before creating a new one
+                    old_tok = self._extract_session_token()
+                    if old_tok:
+                        auth_store.revoke_session(old_tok)
                     token, _exp = auth_store.create_session(authed["id"])
                     self._send_json_with_cookie(
                         HTTPStatus.OK,
@@ -652,12 +877,20 @@ def _build_handler_class(
                     use_samples = bool(body.get("use_samples", False))
                     fetch_goozali = bool(body.get("fetch_goozali", False))
 
-                    # Auto-fallback to samples if user requests auto and no local resume exists
-                    if not use_samples and discover_latest_resume("resumes") is None:
+                    # In multi-user mode, isolate strictly to the user's own uploads directory
+                    resume_override_path: Path | None = None
+                    if user is not None:
+                        user_resume = discover_latest_resume(u_uploads)
+                        if user_resume is not None:
+                            resume_override_path = user_resume
+                        elif not use_samples and body.get("fallback_to_samples", True):
+                            use_samples = True
+                    elif not use_samples and discover_latest_resume("resumes") is None:
                         if body.get("fallback_to_samples", True):
                             use_samples = True
 
                     report = run_pipeline(
+                        resume_path=resume_override_path,
                         preferences_path=u_prefs,
                         fetch_goozali=fetch_goozali,
                         output_dir=u_reports,
@@ -711,14 +944,19 @@ def _build_handler_class(
             if path == "/api/llm/config":
                 try:
                     body = self._read_json_body()
+                    if body.get("api_key_file"):
+                        raise ValueError(
+                            "api_key_file cannot be set over HTTP for security reasons. "
+                            "Paste the API key directly or configure it via environment variables."
+                        )
                     save_llm_settings(
                         provider=str(body.get("provider") or "").strip() or None,
                         api_key=str(body.get("api_key")).strip() if body.get("api_key") is not None else None,
-                        api_key_file=str(body.get("api_key_file")).strip() if body.get("api_key_file") is not None else None,
                         model=str(body.get("model") or "").strip() or None,
                         base_url=str(body.get("base_url")).strip() if body.get("base_url") is not None else None,
                         auth_mode=str(body.get("auth_mode") or "").strip() or None,
                         settings_path=u_settings,
+                        allow_local_urls=allow_local_llm_urls,
                     )
                     self._sync_user_settings_to_db(user, u_settings)
                     self._send_json(HTTPStatus.OK, get_llm_status(u_settings))
@@ -747,6 +985,12 @@ def _build_handler_class(
                 return
 
             if path == "/api/gemini/login":
+                if auth_required:
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Host browser OAuth is disabled in multi-user mode. Configure your personal API key instead."},
+                    )
+                    return
                 try:
                     result = start_gemini_browser_login(settings_path=u_settings)
                     status_payload = get_gemini_status(u_settings)
@@ -757,6 +1001,12 @@ def _build_handler_class(
                 return
 
             if path == "/api/gemini/logout":
+                if auth_required:
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Host browser OAuth is disabled in multi-user mode."},
+                    )
+                    return
                 try:
                     result = logout_gemini_browser_oauth(settings_path=u_settings)
                     status_payload = get_gemini_status(u_settings)
@@ -768,7 +1018,7 @@ def _build_handler_class(
 
             if path == "/api/resume/analyze":
                 try:
-                    body = self._read_json_body()
+                    body = self._read_json_body(max_bytes=MAX_UPLOAD_JSON_BYTES)
                     raw_filename = str(body.get("filename") or "").strip()
                     b64_content = str(body.get("content_base64") or "").strip()
                     use_gemini = bool(body.get("use_gemini", True))
@@ -791,11 +1041,17 @@ def _build_handler_class(
                         raise ValueError("Invalid base64 file content.") from exc
                     if not file_bytes or len(file_bytes) > MAX_UPLOAD_RAW_BYTES:
                         raise ValueError("Uploaded resume must be non-empty and at most 8 MiB.")
+                    _validate_upload_magic_bytes(ext, file_bytes)
 
                     u_uploads.mkdir(parents=True, exist_ok=True)
                     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                     upload_path = u_uploads / f"{ts}_{clean_filename}"
                     upload_path.write_bytes(file_bytes)
+                    if os.name != "nt":
+                        try:
+                            os.chmod(upload_path, 0o600)
+                        except OSError:
+                            pass
 
                     raw_text = read_resume_text(upload_path)
                     if not raw_text.strip():
@@ -983,7 +1239,11 @@ def _build_handler_class(
             u_prefs = active_ctx["preferences_path"]
             u_settings = active_ctx["settings_path"]
 
-            latest_resume = discover_latest_resume("resumes")
+            latest_resume = (
+                discover_latest_resume(active_ctx["uploads_dir"])
+                if user is not None
+                else discover_latest_resume("resumes")
+            )
             pref_warning: str | None = None
             try:
                 prefs = load_preferences(u_prefs)
@@ -1024,7 +1284,8 @@ def _build_handler_class(
                     "auth_required": auth_required,
                     "resume": {
                         "found": latest_resume is not None,
-                        "path": str(latest_resume) if latest_resume else None,
+                        "filename": latest_resume.name if latest_resume else None,
+                        **({"path": str(latest_resume)} if (latest_resume and user is None) else {}),
                     },
                     "preferences": pref_info,
                     "goozali": {
@@ -1066,6 +1327,13 @@ def create_server(
     cookie_secure: bool = False,
     database_url: str | None = None,
     auth_store: AuthStore | None = None,
+    app_name: str = APP_NAME,
+    app_domain: str = APP_DEFAULT_DOMAIN,
+    public_base_url: str = "",
+    trust_proxy: bool = False,
+    allow_local_llm_urls: bool | None = None,
+    oauth_config: OAuthConfig | None = None,
+    oauth_state_store: OAuthStateStore | None = None,
 ) -> ThreadingHTTPServer:
     """Create a ThreadingHTTPServer (strictly bound to 127.0.0.1 unless allow_remote_bind=True)."""
     r_dir = Path(reports_dir)
@@ -1110,6 +1378,13 @@ def create_server(
         auth_required=auth_required,
         allow_registration=allow_registration,
         cookie_secure=cookie_secure,
+        app_name=app_name,
+        app_domain=app_domain,
+        public_base_url=public_base_url,
+        trust_proxy=trust_proxy,
+        allow_local_llm_urls=(not auth_required) if allow_local_llm_urls is None else bool(allow_local_llm_urls),
+        oauth_config=oauth_config,
+        oauth_state_store=oauth_state_store,
     )
     server = ThreadingHTTPServer((bind_host, int(port)), handler_cls)
     server.scheduler = scheduler  # type: ignore[attr-defined]
@@ -1142,6 +1417,14 @@ def serve_forever(
     eff_interval = 0 if no_auto_refresh else (int(refresh_interval) if refresh_interval is not None else cfg.refresh_interval_seconds)
     eff_auth = False if no_auth else cfg.auth_required
 
+    oauth_cfg = OAuthConfig(
+        google_client_id=cfg.google_client_id,
+        google_client_secret=cfg.google_client_secret,
+        linkedin_client_id=cfg.linkedin_client_id,
+        linkedin_client_secret=cfg.linkedin_client_secret,
+        facebook_client_id=cfg.facebook_client_id,
+        facebook_client_secret=cfg.facebook_client_secret,
+    )
     server = create_server(
         host=eff_host,
         allow_remote_bind=cfg.allow_remote_bind,
@@ -1162,12 +1445,18 @@ def serve_forever(
         session_ttl_hours=cfg.session_ttl_hours,
         cookie_secure=cfg.cookie_secure,
         database_url=cfg.database_url,
+        app_name=cfg.app_name,
+        app_domain=cfg.app_domain,
+        public_base_url=cfg.public_base_url,
+        trust_proxy=cfg.trust_proxy,
+        allow_local_llm_urls=cfg.allow_local_llm_urls,
+        oauth_config=oauth_cfg,
     )
     actual_host, actual_port = server.server_address[0], server.server_address[1]
     display_host = "127.0.0.1" if actual_host in {"0.0.0.0", "::"} else actual_host
     db_backend = getattr(server.auth_store, "backend_name", "unknown")  # type: ignore[attr-defined]
     url_base = f"http://{display_host}:{actual_port}"
-    print(f"AI Job Finder server listening on {url_base} (bind={actual_host})")
+    print(f"{cfg.app_name} ({cfg.app_domain}) server listening on {url_base} (bind={actual_host})")
     print(f"  Matches Report : {url_base}/")
     print(f"  Sign In / Up   : {url_base}/login")
     print(f"  Preferences UI : {url_base}/preferences")

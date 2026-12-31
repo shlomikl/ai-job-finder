@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import ssl
@@ -23,18 +24,39 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+_SECURITY_LOG = logging.getLogger("job_finder.security")
+
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _USER_ID_RE = re.compile(r"^(?:[a-f0-9]{32}|default)$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VALID_PG_SCHEMES = {"postgresql", "postgres"}
+_VALID_OAUTH_PROVIDERS = {"google", "linkedin", "facebook"}
 
 _SCRYPT_N = 16384
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
 _MIN_PASSWORD_LEN = 8
+_MAX_PASSWORD_LEN = 128
+_COMMON_WEAK_PASSWORDS = frozenset(
+    {
+        "password",
+        "password1",
+        "password123",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "qwerty123",
+        "letmein123",
+        "admin123",
+        "welcome1",
+        "changeme",
+    }
+)
 _MAX_FAILED_ATTEMPTS = 10
 _RATE_WINDOW_SEC = 300.0
+_MAX_REG_ATTEMPTS = 15
+_REG_WINDOW_SEC = 900.0
 
 POSTGRES_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -80,6 +102,18 @@ POSTGRES_SCHEMA_STATEMENTS: tuple[str, ...] = (
         PRIMARY KEY (user_id, job_id)
     )
     """.strip(),
+    """
+    CREATE TABLE IF NOT EXISTS oauth_identities (
+        provider TEXT NOT NULL,
+        provider_user_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        email TEXT NOT NULL DEFAULT '',
+        avatar_url TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (provider, provider_user_id)
+    )
+    """.strip(),
+    "CREATE INDEX IF NOT EXISTS idx_oauth_identities_user_id ON oauth_identities(user_id)",
 )
 
 
@@ -108,6 +142,10 @@ def hash_password(password: str) -> str:
     """Hash a password with per-user random salt using stdlib hashlib.scrypt."""
     if not isinstance(password, str) or len(password) < _MIN_PASSWORD_LEN:
         raise AuthError(f"Password must be at least {_MIN_PASSWORD_LEN} characters.", code="WEAK_PASSWORD")
+    if len(password) > _MAX_PASSWORD_LEN:
+        raise AuthError(f"Password must be at most {_MAX_PASSWORD_LEN} characters.", code="PASSWORD_TOO_LONG")
+    if not password.strip() or password.strip().lower() in _COMMON_WEAK_PASSWORDS:
+        raise AuthError("Please choose a stronger, less common password.", code="WEAK_PASSWORD")
     salt = secrets.token_bytes(16)
     dk = hashlib.scrypt(
         password.encode("utf-8"),
@@ -322,6 +360,7 @@ class AuthStore:
         self._connection_factory = connection_factory
         self._lock = threading.Lock()
         self._failures: dict[str, list[float]] = defaultdict(list)
+        self._reg_attempts: dict[str, list[float]] = defaultdict(list)
 
         # In-memory fallback state (strictly opt-in; zero SQLite)
         self._mem_users: dict[str, dict[str, Any]] = {}
@@ -330,6 +369,7 @@ class AuthStore:
         self._mem_preferences: dict[str, dict[str, Any]] = {}
         self._mem_settings: dict[str, dict[str, Any]] = {}
         self._mem_applied: dict[str, dict[str, tuple[str, str]]] = defaultdict(dict)
+        self._mem_oauth_identities: dict[tuple[str, str], dict[str, Any]] = {}
 
         self.users_root.mkdir(parents=True, exist_ok=True)
 
@@ -432,6 +472,30 @@ class AuthStore:
         with self._lock:
             self._failures.pop(key, None)
 
+    def check_registration_rate_limit(self, client_ip: str) -> None:
+        if not client_ip:
+            return
+        now = time.monotonic()
+        with self._lock:
+            attempts = [ts for ts in self._reg_attempts.get(client_ip, []) if now - ts < _REG_WINDOW_SEC]
+            if attempts:
+                self._reg_attempts[client_ip] = attempts
+            else:
+                self._reg_attempts.pop(client_ip, None)
+            if len(attempts) >= _MAX_REG_ATTEMPTS:
+                retry = max(1, int(round(_REG_WINDOW_SEC - (now - attempts[0]))))
+                _SECURITY_LOG.warning("event=register_rate_limited ip=%s retry_after=%s", client_ip, retry)
+                raise AuthRateLimitError(retry)
+
+    def record_registration_attempt(self, client_ip: str) -> None:
+        if not client_ip:
+            return
+        now = time.monotonic()
+        with self._lock:
+            attempts = [ts for ts in self._reg_attempts.get(client_ip, []) if now - ts < _REG_WINDOW_SEC]
+            attempts.append(now)
+            self._reg_attempts[client_ip] = attempts
+
     # --- Users & Authentication ---
 
     def register_user(self, email: str, password: str, display_name: str = "") -> dict[str, Any]:
@@ -488,6 +552,7 @@ class AuthStore:
                 self._run_conn(_op)
 
         self.get_user_workspace(user_id)
+        _SECURITY_LOG.info("event=register_success user_id=%s", user_id)
         return {
             "id": user_id,
             "email": norm_email,
@@ -495,6 +560,169 @@ class AuthStore:
             "is_active": True,
             "created_at": created_iso,
         }
+
+    def find_or_create_oauth_user(
+        self,
+        *,
+        provider: str,
+        provider_user_id: str,
+        email: str,
+        display_name: str = "",
+        email_verified: bool = True,
+        avatar_url: str = "",
+        allow_registration: bool = True,
+    ) -> dict[str, Any]:
+        """Resolve an OAuth identity into an isolated user account (auto-link verified emails only)."""
+        norm_provider = (provider or "").strip().lower()
+        if norm_provider not in _VALID_OAUTH_PROVIDERS:
+            raise AuthError(f"Unsupported OAuth provider: {provider!r}", code="INVALID_PROVIDER")
+        clean_puid = str(provider_user_id or "").strip()
+        if not clean_puid or len(clean_puid) > 256:
+            raise AuthError("Invalid OAuth provider user ID.", code="INVALID_OAUTH_ID")
+        norm_email = _normalize_email(email)
+        if not norm_email or len(norm_email) > 254 or not _EMAIL_RE.match(norm_email):
+            raise AuthError("OAuth provider did not supply a valid email address.", code="INVALID_EMAIL")
+        clean_name = (display_name or "").strip()[:100] or norm_email.split("@", 1)[0]
+        clean_avatar = avatar_url.strip()[:512] if (avatar_url or "").strip().startswith("https://") else ""
+        created_iso = _utc_now().isoformat()
+
+        if self.backend_name == "memory":
+            with self._lock:
+                ident = self._mem_oauth_identities.get((norm_provider, clean_puid))
+                if ident is not None:
+                    user = self._mem_users.get(ident["user_id"])
+                    if user is None:
+                        self._mem_oauth_identities.pop((norm_provider, clean_puid), None)
+                    elif not bool(user["is_active"]):
+                        raise AuthError("This account is disabled.", code="ACCOUNT_DISABLED", status_code=403)
+                    else:
+                        _SECURITY_LOG.info("event=oauth_login provider=%s user_id=%s", norm_provider, user["id"])
+                        return _safe_user_dict(user)
+
+                existing_uid = self._mem_users_by_email.get(norm_email)
+                if existing_uid is not None:
+                    if not email_verified:
+                        raise AuthError(
+                            "Email must be verified by the provider to link to an existing account.",
+                            code="EMAIL_UNVERIFIED",
+                            status_code=403,
+                        )
+                    user = self._mem_users[existing_uid]
+                    if not bool(user["is_active"]):
+                        raise AuthError("This account is disabled.", code="ACCOUNT_DISABLED", status_code=403)
+                    self._mem_oauth_identities[(norm_provider, clean_puid)] = {
+                        "provider": norm_provider,
+                        "provider_user_id": clean_puid,
+                        "user_id": existing_uid,
+                        "email": norm_email,
+                        "avatar_url": clean_avatar,
+                        "created_at": created_iso,
+                    }
+                    _SECURITY_LOG.info("event=oauth_linked provider=%s user_id=%s", norm_provider, existing_uid)
+                    return _safe_user_dict(user)
+
+                if not allow_registration:
+                    raise AuthError("New account registration is disabled.", code="REGISTRATION_DISABLED", status_code=403)
+                new_uid = uuid.uuid4().hex
+                pw_hash = hash_password(secrets.token_urlsafe(32))
+                rec = {
+                    "id": new_uid,
+                    "email": norm_email,
+                    "display_name": clean_name,
+                    "password_hash": pw_hash,
+                    "is_active": True,
+                    "created_at": created_iso,
+                }
+                self._mem_users[new_uid] = rec
+                self._mem_users_by_email[norm_email] = new_uid
+                self._mem_oauth_identities[(norm_provider, clean_puid)] = {
+                    "provider": norm_provider,
+                    "provider_user_id": clean_puid,
+                    "user_id": new_uid,
+                    "email": norm_email,
+                    "avatar_url": clean_avatar,
+                    "created_at": created_iso,
+                }
+            self.get_user_workspace(new_uid)
+            _SECURITY_LOG.info("event=oauth_register provider=%s user_id=%s", norm_provider, new_uid)
+            return {
+                "id": new_uid,
+                "email": norm_email,
+                "display_name": clean_name,
+                "is_active": True,
+                "created_at": created_iso,
+            }
+
+        def _op(conn: Any) -> tuple[dict[str, Any], str]:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT u.id, u.email, u.display_name, u.is_active, u.created_at "
+                    "FROM oauth_identities oi JOIN users u ON u.id = oi.user_id "
+                    "WHERE oi.provider = %s AND oi.provider_user_id = %s",
+                    (norm_provider, clean_puid),
+                )
+                row = cur.fetchone()
+                if row is not None:
+                    if not bool(row[3]):
+                        raise AuthError("This account is disabled.", code="ACCOUNT_DISABLED", status_code=403)
+                    return _safe_user_tuple(row), "oauth_login"
+
+                cur.execute(
+                    "SELECT id, email, display_name, is_active, created_at FROM users WHERE email = %s",
+                    (norm_email,),
+                )
+                existing_row = cur.fetchone()
+                if existing_row is not None:
+                    if not email_verified:
+                        raise AuthError(
+                            "Email must be verified by the provider to link to an existing account.",
+                            code="EMAIL_UNVERIFIED",
+                            status_code=403,
+                        )
+                    if not bool(existing_row[3]):
+                        raise AuthError("This account is disabled.", code="ACCOUNT_DISABLED", status_code=403)
+                    uid = str(existing_row[0])
+                    cur.execute(
+                        "INSERT INTO oauth_identities (provider, provider_user_id, user_id, email, avatar_url, created_at) "
+                        "VALUES (%s, %s, %s, %s, %s, %s)",
+                        (norm_provider, clean_puid, uid, norm_email, clean_avatar, created_iso),
+                    )
+                    conn.commit()
+                    return _safe_user_tuple(existing_row), "oauth_linked"
+
+                if not allow_registration:
+                    raise AuthError("New account registration is disabled.", code="REGISTRATION_DISABLED", status_code=403)
+
+                new_uid = uuid.uuid4().hex
+                pw_hash = hash_password(secrets.token_urlsafe(32))
+                cur.execute(
+                    "INSERT INTO users (id, email, display_name, password_hash, is_active, created_at) "
+                    "VALUES (%s, %s, %s, %s, TRUE, %s)",
+                    (new_uid, norm_email, clean_name, pw_hash, created_iso),
+                )
+                cur.execute(
+                    "INSERT INTO oauth_identities (provider, provider_user_id, user_id, email, avatar_url, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (norm_provider, clean_puid, new_uid, norm_email, clean_avatar, created_iso),
+                )
+                conn.commit()
+                return {
+                    "id": new_uid,
+                    "email": norm_email,
+                    "display_name": clean_name,
+                    "is_active": True,
+                    "created_at": created_iso,
+                }, "oauth_register"
+            finally:
+                if hasattr(cur, "close"):
+                    cur.close()
+
+        with self._lock:
+            user_out, evt = self._run_conn(_op)
+        self.get_user_workspace(user_out["id"])
+        _SECURITY_LOG.info("event=%s provider=%s user_id=%s", evt, norm_provider, user_out["id"])
+        return user_out
 
     def authenticate(self, email: str, password: str, client_ip: str = "") -> dict[str, Any]:
         """Authenticate email + password with constant-time check and per-IP/email rate limiting."""
@@ -541,9 +769,11 @@ class AuthStore:
             self._record_failure(rate_key)
             if client_ip:
                 self._record_failure(f"ip:{client_ip}")
+            _SECURITY_LOG.warning("event=login_failed ip=%s", client_ip or "unknown")
             raise AuthError("Invalid email or password.", code="INVALID_CREDENTIALS", status_code=401)
 
         self._clear_failures(rate_key)
+        _SECURITY_LOG.info("event=login_success user_id=%s ip=%s", row_data[0], client_ip or "unknown")
         return {
             "id": str(row_data[0]),
             "email": str(row_data[1]),
@@ -552,10 +782,39 @@ class AuthStore:
             "created_at": _to_iso(row_data[5]),
         }
 
+    def purge_expired_sessions(self) -> int:
+        """Delete expired sessions from PostgreSQL or memory store."""
+        now = _utc_now()
+        now_iso = now.isoformat()
+        if self.backend_name == "memory":
+            with self._lock:
+                expired = [th for th, s in self._mem_sessions.items() if _parse_iso_dt(s["expires_at"]) <= now]
+                for th in expired:
+                    self._mem_sessions.pop(th, None)
+                return len(expired)
+
+        def _op(conn: Any) -> int:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM sessions WHERE expires_at <= %s", (now_iso,))
+                deleted = getattr(cur, "rowcount", 0) or 0
+                conn.commit()
+                return int(deleted) if deleted > 0 else 0
+            finally:
+                if hasattr(cur, "close"):
+                    cur.close()
+
+        with self._lock:
+            return int(self._run_conn(_op))
+
     def create_session(self, user_id: str) -> tuple[str, str]:
         """Create a new opaque session token, persisting only its SHA-256 hash."""
         if not _USER_ID_RE.match(user_id):
             raise AuthError("Invalid user ID.", code="INVALID_USER_ID")
+        try:
+            self.purge_expired_sessions()
+        except Exception:  # noqa: BLE001
+            pass
         raw_token = secrets.token_urlsafe(32)
         token_hash = _hash_token(raw_token)
         now = _utc_now()
@@ -713,7 +972,10 @@ class AuthStore:
                     cur.close()
 
         with self._lock:
-            return bool(self._run_conn(_op))
+            ok = bool(self._run_conn(_op))
+        if ok:
+            _SECURITY_LOG.info("event=password_reset")
+        return ok
 
     # --- Per-user Workspace Isolation ---
 

@@ -2,15 +2,30 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import logging
 import os
 import re
+import socket
 import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+_SECURITY_LOG = logging.getLogger("job_finder.security")
+_METADATA_HOSTNAMES = frozenset(
+    {
+        "metadata.google.internal",
+        "metadata",
+        "instance-data",
+        "169.254.169.254",
+        "fd00:ec2::254",
+    }
+)
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 from job_finder.gemini_client import (
     API_KEY_MODELS as GEMINI_API_KEY_MODELS,
@@ -79,11 +94,75 @@ _TLS_CONTEXT = ssl.create_default_context()
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/\-]+$")
 
 
-def _validate_base_url(url: str, *, label: str = "base_url") -> str:
+def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_local: bool) -> bool:
+    # Always block link-local (cloud metadata), multicast, unspecified, reserved
+    if ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_unspecified or ip_obj.is_reserved:
+        return True
+    if not allow_local:
+        if ip_obj.is_loopback or ip_obj.is_private:
+            return True
+        if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET:
+            return True
+    return False
+
+
+def _validate_base_url(url: str, *, label: str = "base_url", allow_local: bool | None = None) -> str:
     cleaned = (url or "").strip().rstrip("/")
     parsed = urllib.parse.urlsplit(cleaned)
-    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
         raise ValueError(f"Invalid {label}: {url!r} (must be http:// or https://).")
+    if parsed.username or parsed.password:
+        raise ValueError(f"Invalid {label}: embedded credentials in URL are not allowed.")
+
+    if allow_local is None:
+        raw_env = (os.environ.get("JOB_FINDER_ALLOW_LOCAL_LLM_URLS") or "").strip().lower()
+        eff_allow_local = raw_env not in {"0", "false", "no", "off"}
+    else:
+        eff_allow_local = bool(allow_local)
+
+    hostname = parsed.hostname.strip().lower().rstrip(".")
+    if hostname in _METADATA_HOSTNAMES:
+        _SECURITY_LOG.warning("event=ssrf_blocked label=%s reason=metadata_host host=%s", label, hostname)
+        raise ValueError(f"Blocked {label}: cloud metadata host is not allowed.")
+
+    if not eff_allow_local:
+        if scheme != "https":
+            raise ValueError(f"Invalid {label}: HTTPS is required when local LLM URLs are disabled.")
+        if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith(".local"):
+            _SECURITY_LOG.warning("event=ssrf_blocked label=%s reason=localhost host=%s", label, hostname)
+            raise ValueError(f"Blocked {label}: local/private LLM URLs are disabled by SSRF policy.")
+
+    try:
+        ip_literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_forbidden_ip(ip_literal, allow_local=eff_allow_local):
+            _SECURITY_LOG.warning("event=ssrf_blocked label=%s reason=restricted_ip ip=%s", label, ip_literal)
+            raise ValueError(f"Blocked {label}: target IP address is restricted by SSRF policy.")
+        return cleaned
+
+    # Best-effort DNS check (never break offline mocked tests on DNS lookup failure)
+    try:
+        addr_infos = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except OSError:
+        addr_infos = []
+    for info in addr_infos:
+        try:
+            resolved_ip = ipaddress.ip_address(info[4][0])
+        except (IndexError, ValueError):
+            continue
+        if _is_forbidden_ip(resolved_ip, allow_local=eff_allow_local):
+            _SECURITY_LOG.warning(
+                "event=ssrf_blocked label=%s reason=dns_restricted_ip host=%s ip=%s",
+                label,
+                hostname,
+                resolved_ip,
+            )
+            raise ValueError(f"Blocked {label}: hostname resolves to a restricted IP address.")
+
     return cleaned
 
 
@@ -334,6 +413,7 @@ def save_llm_settings(
     base_url: str | None = None,
     auth_mode: str | None = None,
     settings_path: Path = DEFAULT_SETTINGS_PATH,
+    allow_local_urls: bool | None = None,
 ) -> Path:
     """Persist multi-LLM configuration into settings.json while preserving unrelated keys."""
     target_provider = (provider or resolve_active_provider(settings_path)).strip().lower()
@@ -357,7 +437,11 @@ def save_llm_settings(
         if not _MODEL_NAME_RE.fullmatch(cleaned_model):
             raise ValueError(f"Invalid model name: {cleaned_model!r}")
 
-    cleaned_base_url = _validate_base_url(base_url, label="base_url") if (base_url is not None and base_url.strip()) else None
+    cleaned_base_url = (
+        _validate_base_url(base_url, label="base_url", allow_local=allow_local_urls)
+        if (base_url is not None and base_url.strip())
+        else None
+    )
     cleaned_key = api_key.strip() if api_key is not None else ""
     cleaned_key_file = api_key_file.strip() if api_key_file is not None else ""
 
@@ -396,6 +480,11 @@ def save_llm_settings(
         json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
+    if os.name != "nt":
+        try:
+            os.chmod(settings_path, 0o600)
+        except OSError:
+            pass
     return settings_path
 
 

@@ -9,6 +9,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+APP_NAME = "RolePulse"
+APP_DEFAULT_DOMAIN = "rolepulse.app"
+APP_TAGLINE = "AI Job Matching, Hourly Sync & Bilingual Interview Prep"
+
 DEFAULT_SETTINGS_PATH = Path("config") / "settings.json"
 DEFAULT_PREFERENCES_PATH = Path("config") / "preferences.json"
 DEFAULT_ENV_PATH = Path(".env")
@@ -106,6 +110,17 @@ class AppConfig:
     session_ttl_hours: int = 168
     cookie_secure: bool = False
     database_url: str = ""
+    app_name: str = APP_NAME
+    app_domain: str = APP_DEFAULT_DOMAIN
+    public_base_url: str = ""
+    trust_proxy: bool = False
+    allow_local_llm_urls: bool = True
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    facebook_client_id: str = ""
+    facebook_client_secret: str = ""
 
 
 def load_app_config(
@@ -167,6 +182,20 @@ def load_app_config(
         or os.environ.get("JOB_FINDER_DATABASE_URL")
         or str(settings.get("database_url") or "")
     ).strip()
+    app_name = (os.environ.get("APP_NAME") or APP_NAME).strip() or APP_NAME
+    app_domain = (os.environ.get("APP_DOMAIN") or APP_DEFAULT_DOMAIN).strip().lower() or APP_DEFAULT_DOMAIN
+    public_base_url = (os.environ.get("APP_PUBLIC_URL") or "").strip().rstrip("/")
+    trust_proxy = _parse_bool(os.environ.get("JOB_FINDER_TRUST_PROXY"), False)
+    allow_local_llm_urls = _parse_bool(
+        os.environ.get("JOB_FINDER_ALLOW_LOCAL_LLM_URLS"),
+        default=(not auth_required),
+    )
+    google_client_id = (os.environ.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip()
+    google_client_secret = (os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip()
+    linkedin_client_id = (os.environ.get("LINKEDIN_OAUTH_CLIENT_ID") or "").strip()
+    linkedin_client_secret = (os.environ.get("LINKEDIN_OAUTH_CLIENT_SECRET") or "").strip()
+    facebook_client_id = (os.environ.get("FACEBOOK_OAUTH_CLIENT_ID") or "").strip()
+    facebook_client_secret = (os.environ.get("FACEBOOK_OAUTH_CLIENT_SECRET") or "").strip()
 
     return AppConfig(
         host=raw_host,
@@ -188,6 +217,17 @@ def load_app_config(
         session_ttl_hours=session_ttl_hours,
         cookie_secure=cookie_secure,
         database_url=database_url,
+        app_name=app_name,
+        app_domain=app_domain,
+        public_base_url=public_base_url,
+        trust_proxy=trust_proxy,
+        allow_local_llm_urls=allow_local_llm_urls,
+        google_client_id=google_client_id,
+        google_client_secret=google_client_secret,
+        linkedin_client_id=linkedin_client_id,
+        linkedin_client_secret=linkedin_client_secret,
+        facebook_client_id=facebook_client_id,
+        facebook_client_secret=facebook_client_secret,
     )
 
 

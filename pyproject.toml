@@ -17,6 +17,7 @@ all = ["pypdf>=4.0", "psycopg[binary]>=3.2"]
 
 [project.scripts]
 ai-job-finder = "job_finder.cli:main"
+rolepulse = "job_finder.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

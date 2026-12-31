@@ -684,7 +684,7 @@ def render_index_html(report: PipelineReport) -> str:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AI Job Finder &mdash; Ranked Matches ({_esc(report.resume.candidate_name)})</title>
+  <title>RolePulse &mdash; Ranked Matches ({_esc(report.resume.candidate_name)})</title>
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-generated-at="{_esc(report.generated_at)}">
@@ -692,7 +692,7 @@ def render_index_html(report: PipelineReport) -> str:
     <div class="topbar-inner">
       <div class="brand">
         <div class="brand-row">
-          <h1 class="brand-title">AI Job Finder</h1>
+          <h1 class="brand-title">RolePulse</h1>
           <span id="gemini-status-badge" class="badge badge-gemini-missing">Gemini AI: Sign in Needed</span>
           {demo_badge}
         </div>

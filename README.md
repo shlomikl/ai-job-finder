@@ -1,16 +1,17 @@
-# AI Job Finder Agent
+# RolePulse (`rolepulse.app`)
 
-A production-ready, privacy-first job discovery, cross-platform deduplication, matching, market intelligence, and bilingual (English + Hebrew) interview preparation system powered by **Goozali Jobs API v1**, **Company Career Pages**, and **Hybrid LinkedIn** integration.
+A production-ready, security-hardened job discovery, cross-platform deduplication, matching, market intelligence, and bilingual (English + Hebrew) interview preparation platform powered by **Goozali Jobs API v1**, **Company Career Pages**, and **Hybrid LinkedIn** integration.
 
-> **Attribution:** `Jobs data: Goozali`
+> **Official Website:** `https://rolepulse.app` &middot; **Attribution:** `Jobs data: Goozali` &middot; **Security Guide:** [SECURITY.md](SECURITY.md)
 
 ---
 
 ## Key Capabilities
 
-1. **Multi-User Secure Login & Per-User Isolation (PostgreSQL — zero SQLite)**:
-   - User accounts with `scrypt` password hashing, constant-time verification, SHA-256 hashed server-side sessions (`HttpOnly; SameSite=Lax`), and login rate limiting (`429` + `Retry-After`).
-   - Each user gets isolated search preferences, LLM settings, uploaded resumes, generated reports, and **Applied** job tracking stored in **PostgreSQL** (`users`, `sessions`, `user_preferences`, `user_settings`, `applied_jobs`).
+1. **Multi-User Secure Login, Social SSO & Per-User Isolation (PostgreSQL — zero SQLite)**:
+   - Sign in or register via **Email + Password**, **Google**, **LinkedIn**, or **Facebook** (OAuth 2.0 / OIDC with PKCE `S256`, CSRF state cookie binding, and Meta `appsecret_proof`).
+   - `scrypt` password hashing, SHA-256 hashed server-side sessions (`__Host-rolepulse_session`, `HttpOnly; SameSite=Lax; Secure`), login & registration rate limiting (`429` + `Retry-After`), CSP/HSTS/COOP/CORP headers, and SSRF protection.
+   - Each user gets isolated preferences, LLM settings, uploaded resumes, generated reports, and **Applied** job tracking stored in **PostgreSQL** (`users`, `oauth_identities`, `sessions`, `user_preferences`, `user_settings`, `applied_jobs`).
    - Supports `psycopg` (v3), `psycopg2`, or `pg8000` (installed via optional `.[postgres]` or `.[all]` extra). Pass `--no-auth` for quick single-user local sessions without a database.
 2. **Multi-LLM Support (Gemini, Claude, OpenAI GPT & Custom)**:
    - **Google Gemini** (Google Browser OAuth via Antigravity CLI — no API key needed — or optional API key).
@@ -77,15 +78,22 @@ cp .env.example .env
 
 Then open `http://127.0.0.1:8765/`.
 
-### Option C: Docker Compose Deployment (PostgreSQL 16 Included)
+### Option C: Docker Compose Deployment (PostgreSQL 16 + Production HTTPS)
 
-```powershell
-Copy-Item .env.example .env
-# Edit .env with your POSTGRES_PASSWORD and Goozali / LLM keys
+```bash
+cp .env.example .env
+# Generate a strong POSTGRES_PASSWORD:
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+# Edit .env with POSTGRES_PASSWORD, OAuth credentials (optional), and Goozali / LLM keys
+
+# Local / staging (binds to 127.0.0.1:8765)
 docker compose up -d --build
+
+# Production with automatic Let's Encrypt HTTPS via Caddy (https://rolepulse.app)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-Docker Compose automatically starts a healthy `postgres:16-alpine` service with persistent volume `pgdata`, initializes all 5 PostgreSQL tables on boot, enables multi-user login (`JOB_FINDER_AUTH_REQUIRED=1`), binds strictly to `127.0.0.1:8765`, persists `./resumes`, `./config`, `./data`, and `./reports`, and runs hourly job refreshes.
+Docker Compose automatically starts a healthy `postgres:16-alpine` service on an isolated internal network (`rolepulse_net`) with persistent volume `pgdata`, initializes all 6 PostgreSQL tables on boot, enforces container hardening (`no-new-privileges`, `cap_drop: [ALL]`), enables multi-user login (`JOB_FINDER_AUTH_REQUIRED=1`), and runs hourly job refreshes. See [SECURITY.md](SECURITY.md) for Google/LinkedIn/Facebook OAuth redirect URIs and the production checklist.
 
 ---
 

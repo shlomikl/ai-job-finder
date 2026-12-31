@@ -110,6 +110,12 @@ class _FakeCursor:
                 self._db.sessions.pop(th, None)
             return
 
+        if norm.startswith("DELETE FROM sessions WHERE expires_at <= %s"):
+            cutoff = str(p[0])
+            for th in [k for k, v in self._db.sessions.items() if str(v[3]) <= cutoff]:
+                self._db.sessions.pop(th, None)
+            return
+
         if norm.startswith("INSERT INTO user_preferences "):
             uid, data_json, _updated_at = p
             self._db.preferences[uid] = json.loads(data_json)
@@ -242,10 +248,11 @@ class TestPostgresAuthStore(unittest.TestCase):
             self.assertTrue(store.ping())
 
             joined_sql = "\n".join(stmt for stmt, _ in db.executed)
-            for table in ("users", "sessions", "user_preferences", "user_settings", "applied_jobs"):
+            for table in ("users", "sessions", "user_preferences", "user_settings", "applied_jobs", "oauth_identities"):
                 self.assertIn(f"CREATE TABLE IF NOT EXISTS {table}", joined_sql)
             self.assertIn("CREATE INDEX IF NOT EXISTS idx_sessions_user_id", joined_sql)
-            self.assertEqual(len(POSTGRES_SCHEMA_STATEMENTS), 6)
+            self.assertIn("CREATE INDEX IF NOT EXISTS idx_oauth_identities_user_id", joined_sql)
+            self.assertEqual(len(POSTGRES_SCHEMA_STATEMENTS), 8)
 
             user = store.register_user("Alice@Example.com", "AliceSecret123", "Alice")
             self.assertEqual(user["email"], "alice@example.com")

@@ -113,13 +113,64 @@
       });
     });
 
-    // Check whether public registration is enabled
+    // Display any OAuth redirect error safely (strictly textContent)
+    try {
+      const oauthErr = new URLSearchParams(window.location.search || "").get("oauth_error");
+      if (oauthErr) {
+        showError(oauthErr);
+      }
+    } catch (_err) {
+      // Ignore query parsing errors
+    }
+
+    const oauthButtons = Array.from(document.querySelectorAll("[data-oauth-provider]"));
+    const oauthState = {};
+
+    function wireOauthButton(btn, providerMeta) {
+      const pid = btn.getAttribute("data-oauth-provider") || "";
+      if (!pid) return;
+      oauthState[pid] = providerMeta || { id: pid, label: pid, configured: false, env_vars: [] };
+      const isReady = Boolean(providerMeta && providerMeta.configured);
+      btn.classList.toggle("is-unconfigured", !isReady);
+      if (!isReady && providerMeta && Array.isArray(providerMeta.env_vars) && providerMeta.env_vars.length) {
+        btn.title = "Set " + providerMeta.env_vars.join(" & ") + " in .env to enable " + providerMeta.label + " sign-in.";
+      } else {
+        btn.title = "Sign in or register with " + ((providerMeta && providerMeta.label) || pid);
+      }
+    }
+
+    oauthButtons.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const pid = btn.getAttribute("data-oauth-provider") || "";
+        const meta = oauthState[pid];
+        if (!meta || !meta.configured) {
+          const envs = meta && Array.isArray(meta.env_vars) && meta.env_vars.length
+            ? meta.env_vars.join(" and ")
+            : pid.toUpperCase() + "_OAUTH_CLIENT_ID and " + pid.toUpperCase() + "_OAUTH_CLIENT_SECRET";
+          const label = (meta && meta.label) || pid;
+          showError(label + " sign-in is not configured yet. Set " + envs + " in your server .env file.");
+          return;
+        }
+        const startUrl = meta.start_url || ("/auth/oauth/" + encodeURIComponent(pid) + "/start");
+        window.location.href = startUrl + "?next=" + encodeURIComponent(safeNextPath());
+      });
+    });
+
+    // Check whether public registration & OAuth providers are enabled
     fetch("/api/auth/me")
       .then(function (r) { return r.json(); })
       .then(function (data) {
         if (data && data.authenticated) {
           window.location.href = safeNextPath();
           return;
+        }
+        if (data && Array.isArray(data.oauth_providers)) {
+          const byId = {};
+          data.oauth_providers.forEach(function (p) { byId[p.id] = p; });
+          oauthButtons.forEach(function (btn) {
+            const pid = btn.getAttribute("data-oauth-provider") || "";
+            if (byId[pid]) wireOauthButton(btn, byId[pid]);
+          });
         }
         if (data && data.allow_registration === false && tabSignUp) {
           tabSignUp.hidden = true;
