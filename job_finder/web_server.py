@@ -650,6 +650,10 @@ def _build_handler_class(
                 self._serve_file_under(web_assets_dir, "login.html")
                 return
 
+            if path == "/favicon.ico":
+                self._serve_file_under(web_assets_dir, "logo.svg")
+                return
+
             if path.startswith("/web_assets/"):
                 rel = path[len("/web_assets/"):]
                 self._serve_file_under(web_assets_dir, rel)

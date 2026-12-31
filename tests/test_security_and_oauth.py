@@ -457,6 +457,18 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn('id="auth-signin-link"', prefs_html)
         self.assertIn('id="auth-user-menu"', prefs_html)
         self.assertIn('id="account-section"', prefs_html)
+        self.assertIn("brand-logo", prefs_html)
+
+        # Favicon & logo.svg served publicly with image/svg+xml
+        st_fav, hdrs_fav, body_fav = self._req("GET", "/favicon.ico")
+        self.assertEqual(st_fav, 200)
+        self.assertIn("image/svg+xml", hdrs_fav.get("content-type", ""))
+        self.assertIn(b"<svg", body_fav)
+
+        st_logo, hdrs_logo, body_logo = self._req("GET", "/web_assets/logo.svg")
+        self.assertEqual(st_logo, 200)
+        self.assertIn("image/svg+xml", hdrs_logo.get("content-type", ""))
+        self.assertIn(b"<svg", body_logo)
 
 
 if __name__ == "__main__":

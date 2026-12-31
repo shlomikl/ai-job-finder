@@ -38,7 +38,7 @@ from job_finder.models import (
 _PREP_GEN_LOCK = threading.Lock()
 
 WEB_ASSETS_DIR = Path(__file__).resolve().parent / "web_assets"
-REPORT_ASSET_FILES = ("styles.css", "dashboard.js", "prep.js")
+REPORT_ASSET_FILES = ("styles.css", "dashboard.js", "prep.js", "logo.svg")
 
 # Matches Latin/technical terms (including multi-word English phrases, leading-digit time units
 # like "18 hours ago", dash-joined titles like "Senior Backend Engineer — GenAI Platform",
@@ -712,6 +712,7 @@ def render_index_html(report: PipelineReport) -> str:
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>RolePulse - Your Friendly AI Job Finder ({_esc(report.resume.candidate_name)})</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-generated-at="{_esc(report.generated_at)}">
@@ -719,6 +720,7 @@ def render_index_html(report: PipelineReport) -> str:
     <div class="topbar-inner">
       <div class="brand">
         <div class="brand-row">
+          <img class="brand-logo" src="assets/logo.svg" alt="RolePulse logo" width="34" height="34" />
           <h1 class="brand-title">RolePulse - Your Friendly AI Job Finder</h1>
           <span id="gemini-status-badge" class="badge badge-gemini-missing">Gemini AI: Sign in Needed</span>
           {demo_badge}
@@ -1172,6 +1174,7 @@ def render_market_insights_html(report: PipelineReport) -> str:
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Market Insights &amp; Resume Advisor &mdash; {_esc(report.resume.candidate_name)}</title>
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="stylesheet" href="assets/styles.css" />
 </head>
 <body data-generated-at="{_esc(report.generated_at)}">
@@ -1179,6 +1182,7 @@ def render_market_insights_html(report: PipelineReport) -> str:
     <div class="topbar-inner">
       <div class="brand">
         <div class="brand-row">
+          <img class="brand-logo" src="assets/logo.svg" alt="RolePulse logo" width="34" height="34" />
           <h1 class="brand-title">Market Insights &amp; Resume Advisor</h1>
         </div>
         <p class="brand-meta">
@@ -1462,6 +1466,7 @@ def render_prep_html(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>#{plan.rank} {_esc(plan.company)} &mdash; {_esc(plan.job_title)} ({_esc(content.language.upper())})</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg" />
   <link rel="stylesheet" href="../assets/styles.css" />
 </head>
 <body data-job-id="{_esc(plan.job_id)}" data-lang="{_esc(content.language)}">

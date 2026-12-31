@@ -406,6 +406,14 @@ a:hover {
   gap: 10px;
 }
 
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: 0 0 34px;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+
 .brand-title {
   font-size: 1.25rem;
   font-weight: 700;
