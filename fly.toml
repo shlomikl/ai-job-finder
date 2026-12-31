@@ -14,7 +14,8 @@ primary_region = "fra"
 [env]
   APP_NAME = "RolePulse"
   APP_DOMAIN = "rolepulse.app"
-  APP_PUBLIC_URL = "https://rolepulse.app"
+  # Leave empty so OAuth callbacks match the accessed host (rolepulse.fly.dev now, rolepulse.app once DNS is connected)
+  APP_PUBLIC_URL = ""
   JOB_FINDER_HOST = "0.0.0.0"
   JOB_FINDER_ALLOW_REMOTE_BIND = "1"
   JOB_FINDER_ALLOWED_HOSTS = "rolepulse.app,www.rolepulse.app,rolepulse.fly.dev"

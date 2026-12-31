@@ -62,6 +62,16 @@ if (-not $SkipDb) {
     Write-Host "Creating Fly Postgres cluster '$DbName' in region '$Region'..." -ForegroundColor Cyan
     & $flyExe postgres create --name $DbName --region $Region --initial-cluster-size 1 --vm-size shared-cpu-1x --volume-size 1
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $dbMachines = Invoke-FlyCheck @("machine", "list", "--app", $DbName, "--json")
+    if ($dbMachines.ExitCode -eq 0 -and $dbMachines.Output) {
+      try {
+        foreach ($m in ($dbMachines.Output | ConvertFrom-Json)) {
+          & $flyExe machine update $m.id --app $DbName --env FLY_SCALE_TO_ZERO="" --yes | Out-Null
+        }
+      } catch {
+        # Best effort only
+      }
+    }
   }
   Write-Host "Attaching Postgres '$DbName' to '$AppName' (sets DATABASE_URL secret)..." -ForegroundColor Cyan
   $attachRes = Invoke-FlyCheck @("postgres", "attach", $DbName, "--app", $AppName)

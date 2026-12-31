@@ -74,6 +74,9 @@ if [[ "$SKIP_DB" -eq 0 ]]; then
     echo "Creating Fly Postgres cluster '$DB_NAME' in region '$REGION'..."
     "$FLY_BIN" postgres create --name "$DB_NAME" --region "$REGION" \
       --initial-cluster-size 1 --vm-size shared-cpu-1x --volume-size 1
+    "$FLY_BIN" machine list --app "$DB_NAME" --quiet 2>/dev/null | while read -r mid; do
+      [[ -n "$mid" ]] && "$FLY_BIN" machine update "$mid" --app "$DB_NAME" --env FLY_SCALE_TO_ZERO="" --yes >/dev/null || true
+    done
   fi
   echo "Attaching Postgres '$DB_NAME' to '$APP_NAME'..."
   "$FLY_BIN" postgres attach "$DB_NAME" --app "$APP_NAME" || true
