@@ -1,0 +1,28 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+
+# Local runtime data & generated reports
+data/
+reports/
+
+# Candidate resumes (keep README.md)
+resumes/*
+!resumes/README.md
+
+# Personal preferences, secrets & temp files
+config/preferences.json
+config/settings.json
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
+*.bak

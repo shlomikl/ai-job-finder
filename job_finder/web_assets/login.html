@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sign In &mdash; AI Job Finder</title>
+  <link rel="stylesheet" href="/web_assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-row">
+          <h1 class="brand-title">AI Job Finder</h1>
+          <span class="badge badge-mode-resume">Private Workspace</span>
+        </div>
+        <p class="brand-meta">Each account has isolated preferences, LLM/API configuration, resumes, and applied jobs.</p>
+      </div>
+      <nav class="nav-actions" aria-label="Account navigation">
+        <button type="button" class="btn theme-toggle" data-theme-toggle data-label-dark="Dark" data-label-light="Light" aria-pressed="false">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="auth-shell">
+    <section class="auth-card" aria-label="Account authentication">
+      <div class="auth-tabs" role="tablist" aria-label="Sign in or create account">
+        <button type="button" id="tab-signin" class="auth-tab is-active" role="tab" aria-selected="true" aria-controls="signin-form">Sign In</button>
+        <button type="button" id="tab-signup" class="auth-tab" role="tab" aria-selected="false" aria-controls="signup-form">Create Account</button>
+      </div>
+
+      <div id="auth-error-banner" class="banner banner-error" role="alert" hidden></div>
+
+      <!-- Sign In Form -->
+      <form id="signin-form" class="auth-form" method="post" action="/api/auth/login" role="tabpanel" aria-labelledby="tab-signin">
+        <h2 class="auth-title">Welcome back</h2>
+        <p class="auth-sub muted">Sign in to access your job matches, preferences, and applied list.</p>
+
+        <div class="form-field">
+          <label for="signin-email">Email</label>
+          <input id="signin-email" name="email" class="input" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" required />
+        </div>
+
+        <div class="form-field">
+          <label for="signin-password">Password</label>
+          <div class="password-row">
+            <input id="signin-password" name="password" class="input" type="password" autocomplete="current-password" enterkeyhint="done" required />
+            <button type="button" class="btn btn-sm password-toggle" data-toggle-password="signin-password" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+        </div>
+
+        <button id="signin-submit" type="submit" class="btn btn-primary auth-submit">Sign In</button>
+      </form>
+
+      <!-- Create Account Form -->
+      <form id="signup-form" class="auth-form" method="post" action="/api/auth/register" role="tabpanel" aria-labelledby="tab-signup" hidden>
+        <h2 class="auth-title">Create your account</h2>
+        <p class="auth-sub muted">Your preferences, API keys, resume, and applied jobs stay private to your account.</p>
+
+        <div class="form-field">
+          <label for="signup-name">Full name</label>
+          <input id="signup-name" name="display_name" class="input" type="text" autocomplete="name" enterkeyhint="next" required />
+        </div>
+
+        <div class="form-field">
+          <label for="signup-email">Email</label>
+          <input id="signup-email" name="email" class="input" type="email" autocomplete="username" spellcheck="false" enterkeyhint="next" required />
+        </div>
+
+        <div class="form-field">
+          <label for="signup-password">Password (8+ characters)</label>
+          <div class="password-row">
+            <input id="signup-password" name="password" class="input" type="password" autocomplete="new-password" minlength="8" enterkeyhint="done" required />
+            <button type="button" class="btn btn-sm password-toggle" data-toggle-password="signup-password" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+        </div>
+
+        <button id="signup-submit" type="submit" class="btn btn-primary auth-submit">Create Account</button>
+      </form>
+    </section>
+
+    <p class="auth-footer muted">
+      <span class="attribution">Jobs data: Goozali</span> &middot; Secure scrypt password hashing &amp; HttpOnly sessions
+    </p>
+  </main>
+
+  <script src="/web_assets/auth.js" defer></script>
+</body>
+</html>

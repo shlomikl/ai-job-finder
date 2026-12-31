@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Job Finder — Search Preferences</title>
+  <link rel="stylesheet" href="/web_assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-row">
+          <h1 class="brand-title">AI Job Finder — Preferences</h1>
+          <span id="header-mode-badge" class="badge badge-mode-resume">Loading mode...</span>
+        </div>
+        <p class="brand-meta">Optional fine-tuning for filters and scoring weights. Leave blank for automatic Resume-Only Mode.</p>
+      </div>
+      <nav class="nav-actions" aria-label="Primary navigation">
+        <a class="btn btn-primary" href="/">View Latest Report</a>
+        <a class="btn" href="/market-insights.html">Market Insights</a>
+        <span id="auth-user-pill" class="badge badge-mode-resume" hidden></span>
+        <button id="auth-logout-btn" type="button" class="btn btn-sm" hidden>Sign Out</button>
+        <button type="button" class="btn theme-toggle" data-theme-toggle data-label-dark="Dark" data-label-light="Light" aria-pressed="false">Dark</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container container-narrow">
+    <!-- Status Strip from GET /api/status -->
+    <section class="status-strip" aria-label="Workspace status">
+      <div class="status-card">
+        <div class="status-card-label">Active Resume</div>
+        <div id="status-resume-val" class="status-card-value">Checking...</div>
+        <div id="status-resume-sub" class="status-card-sub">Scanning resumes/</div>
+      </div>
+      <div class="status-card">
+        <div class="status-card-label">LinkedIn Data</div>
+        <div id="status-linkedin-val" class="status-card-value">Checking...</div>
+        <div id="status-linkedin-sub" class="status-card-sub">Hybrid connector</div>
+      </div>
+      <div class="status-card">
+        <div class="status-card-label">Goozali API</div>
+        <div id="status-goozali-val" class="status-card-value">Checking...</div>
+        <div id="status-goozali-sub" class="status-card-sub">Jobs data: Goozali</div>
+      </div>
+      <div class="status-card">
+        <div class="status-card-label">Search Mode</div>
+        <div id="status-mode-val" class="status-card-value">Checking...</div>
+        <div id="status-mode-sub" class="status-card-sub">Last run info</div>
+      </div>
+    </section>
+
+    <!-- Feedback Banner -->
+    <div id="feedback-banner" class="banner banner-info" role="status" aria-live="polite">
+      <span id="feedback-text">Loading current preferences...</span>
+      <a id="feedback-report-link" class="btn btn-sm btn-primary" href="/" hidden>Open Updated Report</a>
+    </div>
+
+    <form id="prefs-form" novalidate>
+      <!-- Roles, Skills & Exclusions -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Roles, Skills &amp; Exclusions</h2>
+            <p class="card-subtitle">Enter comma-separated values. Leave any field empty to rely on your resume automatically.</p>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="target_roles">Target Roles</label>
+            <input id="target_roles" class="input" type="text" placeholder="Senior Backend Engineer, AI Platform Engineer" />
+            <span class="field-hint">Boosts matching titles and guides Goozali queries.</span>
+          </div>
+          <div class="form-field">
+            <label for="must_have_skills">Must-Have Skills</label>
+            <input id="must_have_skills" class="input" type="text" placeholder="Python, Kubernetes" />
+            <span class="field-hint">Jobs missing these skills are narrowed out or penalized.</span>
+          </div>
+          <div class="form-field">
+            <label for="nice_to_have_skills">Nice-to-Have Skills</label>
+            <input id="nice_to_have_skills" class="input" type="text" placeholder="Kafka, LLMs, AWS, Terraform" />
+            <span class="field-hint">Extra bonus skills to prioritize in ranking.</span>
+          </div>
+          <div class="form-field">
+            <label for="locations">Preferred Locations</label>
+            <input id="locations" class="input" type="text" placeholder="Tel Aviv, Herzliya, Remote" />
+            <span class="field-hint">Cities, regions, or Remote.</span>
+          </div>
+          <div class="form-field">
+            <label for="fields">Fields / Domains</label>
+            <input id="fields" class="input" type="text" placeholder="Backend, Data, AI / ML, Security" />
+            <span class="field-hint">Engineering domains or Goozali fields.</span>
+          </div>
+          <div class="form-field">
+            <label for="exclude_keywords">Exclude Keywords</label>
+            <input id="exclude_keywords" class="input" type="text" placeholder="PHP, WordPress, Junior" />
+            <span class="field-hint">Jobs containing these keywords are filtered out.</span>
+          </div>
+          <div class="form-field">
+            <label for="exclude_companies">Exclude Companies</label>
+            <input id="exclude_companies" class="input" type="text" placeholder="CompanyA, CompanyB" />
+            <span class="field-hint">Skip listings from specific employers.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Work Modes, Seniority & Goozali Flags -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Work Modes, Seniority &amp; Role Flags</h2>
+            <p class="card-subtitle">Check specific options to narrow results, or leave all unchecked to include every level and mode.</p>
+          </div>
+        </div>
+
+        <div class="form-field" style="margin-block-end: 16px;">
+          <label>Work Modes</label>
+          <div class="check-group" role="group" aria-label="Work Modes">
+            <label class="check-pill"><input type="checkbox" name="work_modes" value="Remote" /> Remote</label>
+            <label class="check-pill"><input type="checkbox" name="work_modes" value="Hybrid" /> Hybrid</label>
+            <label class="check-pill"><input type="checkbox" name="work_modes" value="On-site" /> On-site</label>
+          </div>
+        </div>
+
+        <div class="form-field" style="margin-block-end: 16px;">
+          <label>Seniority Levels</label>
+          <div class="check-group" role="group" aria-label="Seniority Levels">
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Junior" /> Junior</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Mid" /> Mid</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Senior" /> Senior</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Staff" /> Staff</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Lead" /> Lead</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Principal" /> Principal</label>
+            <label class="check-pill"><input type="checkbox" name="seniority_levels" value="Manager" /> Manager</label>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label>Goozali &amp; Special Role Filters</label>
+          <div class="check-group" role="group" aria-label="Goozali Role Flags">
+            <label class="check-pill"><input id="ai_only" type="checkbox" /> AI / ML Roles Only</label>
+            <label class="check-pill"><input id="managerial_only" type="checkbox" /> Managerial Only</label>
+            <label class="check-pill"><input id="startup_only" type="checkbox" /> Startups Only</label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bounds: Freshness, Competition & Minimum Score -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Freshness, Competition &amp; Minimum Match Score</h2>
+            <p class="card-subtitle">Filter out stale openings, crowded listings, or lower-fit matches.</p>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="max_job_age_days">Max Opening Age (Days)</label>
+            <input id="max_job_age_days" class="input" type="number" min="0" step="1" placeholder="No limit (e.g. 14)" />
+            <span class="field-hint">Only keep jobs posted within this many days.</span>
+          </div>
+          <div class="form-field">
+            <label for="max_applicants">Max Applicants</label>
+            <input id="max_applicants" class="input" type="number" min="0" step="1" placeholder="No limit (e.g. 100)" />
+            <span class="field-hint">Limit by reported LinkedIn applicant count.</span>
+          </div>
+          <div class="form-field">
+            <label for="min_match_score">Min Match Score % <strong id="min_match_score_readout" class="tabular">0%</strong></label>
+            <input id="min_match_score" class="input" type="number" min="0" max="100" step="1" value="0" />
+            <span class="field-hint">Hide matches below this 0–100 score threshold.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scoring Weights -->
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Scoring Weights</h2>
+            <p class="card-subtitle">Adjust how the 0–100% match score weights each signal. Backend auto-normalizes if total differs from 1.00.</p>
+          </div>
+          <button type="button" id="reset-weights-btn" class="btn btn-sm">Restore Default Weights</button>
+        </div>
+
+        <div class="weights-grid">
+          <div class="form-field">
+            <label for="w_skills">Skills</label>
+            <input id="w_skills" class="input tabular" type="number" step="0.05" min="0" max="1" value="0.40" />
+          </div>
+          <div class="form-field">
+            <label for="w_title">Role / Title</label>
+            <input id="w_title" class="input tabular" type="number" step="0.05" min="0" max="1" value="0.25" />
+          </div>
+          <div class="form-field">
+            <label for="w_seniority">Seniority</label>
+            <input id="w_seniority" class="input tabular" type="number" step="0.05" min="0" max="1" value="0.15" />
+          </div>
+          <div class="form-field">
+            <label for="w_keywords">Keywords</label>
+            <input id="w_keywords" class="input tabular" type="number" step="0.05" min="0" max="1" value="0.10" />
+          </div>
+          <div class="form-field">
+            <label for="w_location_mode">Location &amp; Mode</label>
+            <input id="w_location_mode" class="input tabular" type="number" step="0.05" min="0" max="1" value="0.10" />
+          </div>
+        </div>
+
+        <div class="weights-summary">
+          <span id="weights-total-label" class="tabular">Total Weight Sum: 1.00 (100%)</span>
+          <span id="weights-status-badge" class="badge badge-mode-finetuned">Balanced (1.00)</span>
+        </div>
+      </section>
+
+      <!-- Run Options & Action Buttons -->
+      <section class="card">
+        <div class="check-group" style="margin-block-end: 14px;">
+          <label class="check-pill">
+            <input id="opt_fetch_goozali" type="checkbox" />
+            Fetch fresh Goozali jobs when re-running analysis
+          </label>
+        </div>
+        <div class="actions-bar">
+          <button id="save-btn" class="btn btn-primary" type="submit">Save Preferences</button>
+          <button id="run-btn" class="btn btn-success" type="button">Save &amp; Re-run Job Analysis</button>
+          <button id="reset-btn" class="btn btn-danger-ghost" type="button">Reset to Resume-Only</button>
+          <a class="btn" href="/">View Latest Report</a>
+        </div>
+      </section>
+    </form>
+
+    <footer class="site-footer">
+      <div><span class="attribution">Jobs data: Goozali</span> &middot; Localhost-only Preferences UI (<span class="ltr-term">127.0.0.1</span>)</div>
+      <div><a href="/">Back to Job Matches Dashboard</a></div>
+    </footer>
+  </main>
+
+  <script src="/web_assets/preferences.js" defer></script>
+</body>
+</html>

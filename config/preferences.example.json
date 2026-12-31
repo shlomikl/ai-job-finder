@@ -1,0 +1,58 @@
+{
+  "target_roles": [
+    "Senior Backend Engineer",
+    "Staff Backend Engineer",
+    "Data Platform Engineer",
+    "AI Platform Engineer"
+  ],
+  "must_have_skills": [
+    "Python"
+  ],
+  "nice_to_have_skills": [
+    "Kubernetes",
+    "Kafka",
+    "AWS",
+    "LLMs",
+    "FastAPI",
+    "PostgreSQL"
+  ],
+  "exclude_keywords": [
+    "PHP",
+    "WordPress",
+    "Unpaid"
+  ],
+  "exclude_companies": [],
+  "locations": [
+    "Tel Aviv",
+    "Herzliya",
+    "Remote"
+  ],
+  "work_modes": [
+    "Hybrid",
+    "Remote"
+  ],
+  "seniority_levels": [
+    "Senior",
+    "Staff",
+    "Lead"
+  ],
+  "fields": [
+    "Backend",
+    "Data",
+    "AI / ML",
+    "Platform"
+  ],
+  "ai_only": false,
+  "managerial_only": false,
+  "startup_only": false,
+  "max_job_age_days": 21,
+  "max_applicants": 150,
+  "min_match_score": 45,
+  "scoring_weights": {
+    "skills": 0.40,
+    "title": 0.25,
+    "seniority": 0.15,
+    "keywords": 0.10,
+    "location_mode": 0.10
+  }
+}

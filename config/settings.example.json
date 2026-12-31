@@ -1,0 +1,14 @@
+{
+  "goozali_api_key_file": "",
+  "goozali_api_base": "https://goozali.com",
+  "llm_provider": "gemini",
+  "gemini_auth_mode": "auto",
+  "gemini_model": "gemini-4-hydrogen-medium",
+  "claude_model": "claude-sonnet-4-20250514",
+  "openai_model": "gpt-4o",
+  "openai_base_url": "https://api.openai.com/v1",
+  "openai_compatible_base_url": "",
+  "openai_compatible_model": "llama3.1",
+  "refresh_interval_seconds": 3600,
+  "goozali_min_interval_minutes": 0
+}
