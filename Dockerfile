@@ -18,7 +18,7 @@ COPY config/preferences.example.json config/settings.example.json ./config/
 RUN pip install --no-cache-dir ".[all]" \
     && chmod +x /app/start.sh \
     && useradd --create-home --shell /bin/sh appuser \
-    && mkdir -p /app/resumes /app/data /app/reports /app/config \
+    && mkdir -p /app/resumes /app/data /app/reports /app/config /app/storage /app/storage/data /app/storage/reports /app/storage/config \
     && chown -R appuser:appuser /app
 
 USER appuser

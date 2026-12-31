@@ -1,0 +1,59 @@
+# Fly.io deployment blueprint for RolePulse (https://rolepulse.app)
+# Deploy guide: deploy/FLY_DEPLOY.md
+
+app = "rolepulse"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[deploy]
+  release_command = "ai-job-finder db init"
+  strategy = "immediate"
+
+[env]
+  APP_NAME = "RolePulse"
+  APP_DOMAIN = "rolepulse.app"
+  APP_PUBLIC_URL = "https://rolepulse.app"
+  JOB_FINDER_HOST = "0.0.0.0"
+  JOB_FINDER_ALLOW_REMOTE_BIND = "1"
+  JOB_FINDER_ALLOWED_HOSTS = "rolepulse.app,www.rolepulse.app,rolepulse.fly.dev"
+  JOB_FINDER_PORT = "8765"
+  JOB_FINDER_TRUST_PROXY = "1"
+  JOB_FINDER_COOKIE_SECURE = "1"
+  JOB_FINDER_AUTH_REQUIRED = "1"
+  JOB_FINDER_ALLOW_REGISTRATION = "1"
+  JOB_FINDER_ALLOW_LOCAL_LLM_URLS = "0"
+  JOB_FINDER_REFRESH_ENABLED = "1"
+  JOB_FINDER_REFRESH_INTERVAL = "3600"
+  JOB_FINDER_DATA_DIR = "/app/storage/data"
+  JOB_FINDER_REPORTS_DIR = "/app/storage/reports"
+  JOB_FINDER_SETTINGS_PATH = "/app/storage/config/settings.json"
+  JOB_FINDER_PREFERENCES_PATH = "/app/storage/config/preferences.json"
+
+[http_service]
+  internal_port = 8765
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "3s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/health"
+
+    [http_service.checks.headers]
+      Host = "rolepulse.fly.dev"
+      X-Forwarded-Proto = "https"
+
+[mounts]
+  source = "rolepulse_data"
+  destination = "/app/storage"
+  initial_size = "3gb"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

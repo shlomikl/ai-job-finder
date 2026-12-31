@@ -95,6 +95,20 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 
 Docker Compose automatically starts a healthy `postgres:16-alpine` service on an isolated internal network (`rolepulse_net`) with persistent volume `pgdata`, initializes all 6 PostgreSQL tables on boot, enforces container hardening (`no-new-privileges`, `cap_drop: [ALL]`), enables multi-user login (`JOB_FINDER_AUTH_REQUIRED=1`), and runs hourly job refreshes. See [SECURITY.md](SECURITY.md) for Google/LinkedIn/Facebook OAuth redirect URIs and the production checklist.
 
+### Option D: Fly.io Cloud Deployment (`fly.toml` → `https://rolepulse.app`)
+
+```powershell
+# Windows PowerShell
+.\scripts\deploy_fly.ps1 -AddDomain
+```
+
+```bash
+# Linux / macOS
+./scripts/deploy_fly.sh --add-domain
+```
+
+Provisions a Fly Postgres database, persistent volume (`rolepulse_data`), automatic HTTPS, hourly refresh scheduler, and optional GitHub Actions auto-deploy via [`.github/workflows/fly-deploy.yml`](.github/workflows/fly-deploy.yml). Full instructions: [deploy/FLY_DEPLOY.md](deploy/FLY_DEPLOY.md).
+
 ---
 
 ## Configuration (`.env` & `config/settings.json`)

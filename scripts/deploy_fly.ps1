@@ -1,0 +1,118 @@
+<#
+.SYNOPSIS
+  One-command Fly.io deployment helper for RolePulse (https://rolepulse.app).
+#>
+param(
+  [string]$AppName = "rolepulse",
+  [string]$Region = "fra",
+  [string]$Domain = "rolepulse.app",
+  [string]$DbName = "rolepulse-db",
+  [switch]$SkipDb,
+  [switch]$AddDomain,
+  [string]$ImportEnvFile = ".env"
+)
+
+$ErrorActionPreference = "Stop"
+Set-Location (Split-Path -Parent $PSScriptRoot)
+
+$fly = Get-Command fly -ErrorAction SilentlyContinue
+if (-not $fly) {
+  $fly = Get-Command flyctl -ErrorAction SilentlyContinue
+}
+if (-not $fly) {
+  Write-Host "Fly.io CLI (flyctl) is not installed." -ForegroundColor Yellow
+  Write-Host "Install it in PowerShell with:" -ForegroundColor Cyan
+  Write-Host '  pwsh -Command "iwr https://fly.io/install.ps1 -useb | iex"'
+  Write-Host "Then run: fly auth login"
+  exit 1
+}
+$flyExe = $fly.Source
+
+# 1. Create app if it does not exist yet
+& $flyExe status --app $AppName *> $null
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Creating Fly.io app '$AppName'..." -ForegroundColor Cyan
+  & $flyExe apps create $AppName
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+  Write-Host "Fly.io app '$AppName' already exists." -ForegroundColor Green
+}
+
+# 2. Provision and attach PostgreSQL unless skipped
+if (-not $SkipDb) {
+  & $flyExe status --app $DbName *> $null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "Creating Fly Postgres cluster '$DbName' in region '$Region'..." -ForegroundColor Cyan
+    & $flyExe postgres create --name $DbName --region $Region --initial-cluster-size 1 --vm-size shared-cpu-1x --volume-size 1
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  }
+  Write-Host "Attaching Postgres '$DbName' to '$AppName' (sets DATABASE_URL secret)..." -ForegroundColor Cyan
+  & $flyExe postgres attach $DbName --app $AppName
+  # Note: attach exits non-zero if DATABASE_URL already exists; continue gracefully
+}
+
+# 3. Ensure persistent volume exists
+$volList = & $flyExe volumes list --app $AppName 2>$null
+if (-not ($volList -match "rolepulse_data")) {
+  Write-Host "Creating persistent volume 'rolepulse_data' (3GB) in '$Region'..." -ForegroundColor Cyan
+  & $flyExe volumes create rolepulse_data --app $AppName --region $Region --size 3 --yes
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+  Write-Host "Persistent volume 'rolepulse_data' already exists." -ForegroundColor Green
+}
+
+# 4. Import allowlisted secret keys from .env (never prints secret values)
+$allowedKeys = @(
+  "GOOZALI_API_KEY",
+  "GEMINI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "LLM_CUSTOM_API_KEY",
+  "LLM_CUSTOM_BASE_URL",
+  "LLM_PROVIDER",
+  "GOOGLE_OAUTH_CLIENT_ID",
+  "GOOGLE_OAUTH_CLIENT_SECRET",
+  "LINKEDIN_OAUTH_CLIENT_ID",
+  "LINKEDIN_OAUTH_CLIENT_SECRET",
+  "FACEBOOK_OAUTH_CLIENT_ID",
+  "FACEBOOK_OAUTH_CLIENT_SECRET",
+  "LINKEDIN_ACCESS_TOKEN"
+)
+if ($ImportEnvFile -and (Test-Path $ImportEnvFile)) {
+  $secretArgs = @()
+  $importedNames = @()
+  foreach ($line in (Get-Content -Path $ImportEnvFile -Encoding UTF8)) {
+    $trim = $line.Trim()
+    if (-not $trim -or $trim.StartsWith("#") -or ($trim -notmatch "=")) { continue }
+    $parts = $trim.Split("=", 2)
+    $k = $parts[0].Trim()
+    $v = $parts[1].Trim().Trim('"').Trim("'")
+    if (($allowedKeys -contains $k) -and $v) {
+      $secretArgs += "$k=$v"
+      $importedNames += $k
+    }
+  }
+  if ($secretArgs.Count -gt 0) {
+    Write-Host "Setting Fly secrets (names only): $($importedNames -join ', ')" -ForegroundColor Cyan
+    & $flyExe secrets set --stage --app $AppName @secretArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  }
+}
+
+# 5. Deploy RolePulse (single machine to match persistent volume)
+Write-Host "Deploying '$AppName' to Fly.io..." -ForegroundColor Cyan
+& $flyExe deploy --app $AppName --remote-only --ha=false
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# 6. Optionally add custom domain certificate & show DNS records
+if ($AddDomain -and $Domain) {
+  Write-Host "Requesting TLS certificate for '$Domain'..." -ForegroundColor Cyan
+  & $flyExe certs add $Domain --app $AppName
+  Write-Host "`n=== Fly.io Public IPs (add A / AAAA records at your DNS registrar) ===" -ForegroundColor Green
+  & $flyExe ips list --app $AppName
+  Write-Host "`n=== Certificate Verification Status ===" -ForegroundColor Green
+  & $flyExe certs show $Domain --app $AppName
+}
+
+Write-Host "`nDone! Check live health: https://$AppName.fly.dev/api/health" -ForegroundColor Green
+Write-Host "Jobs data: Goozali"
