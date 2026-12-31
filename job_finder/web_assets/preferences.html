@@ -19,8 +19,28 @@
       <nav class="nav-actions" aria-label="Primary navigation">
         <a class="btn btn-primary" href="/">View Latest Report</a>
         <a class="btn" href="/market-insights.html">Market Insights</a>
-        <span id="auth-user-pill" class="badge badge-mode-resume" hidden></span>
-        <button id="auth-logout-btn" type="button" class="btn btn-sm" hidden>Sign Out</button>
+        <a id="auth-signin-link" class="btn btn-sm user-signin-btn" href="/login" title="Sign in or manage your account">
+          <svg class="user-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2.25c-4.42 0-8 2.24-8 5v1.25h16v-1.25c0-2.76-3.58-5-8-5z"/>
+          </svg>
+          <span>Sign In</span>
+        </a>
+        <details id="auth-user-menu" class="user-menu" hidden>
+          <summary class="btn btn-sm user-menu-trigger" aria-label="Account menu">
+            <span id="auth-user-avatar" class="user-avatar" aria-hidden="true">?</span>
+            <span id="auth-user-pill" class="user-menu-name">Account</span>
+            <span class="user-menu-caret" aria-hidden="true">&#9662;</span>
+          </summary>
+          <div class="user-menu-dropdown" role="menu">
+            <div class="user-menu-header">
+              <strong id="auth-user-dropdown-name">Signed in</strong>
+              <span id="auth-user-email" class="muted"></span>
+            </div>
+            <a class="user-menu-item" href="/preferences" role="menuitem">Preferences &amp; Filters</a>
+            <a class="user-menu-item" href="/#ai-resume-panel" role="menuitem">AI Resume &amp; LLM Keys</a>
+            <button id="auth-logout-btn" type="button" class="user-menu-item user-menu-danger" role="menuitem">Sign Out</button>
+          </div>
+        </details>
         <button type="button" class="btn theme-toggle" data-theme-toggle data-label-dark="Dark" data-label-light="Light" aria-pressed="false">Dark</button>
       </nav>
     </div>
@@ -48,6 +68,30 @@
         <div class="status-card-label">Search Mode</div>
         <div id="status-mode-val" class="status-card-value">Checking...</div>
         <div id="status-mode-sub" class="status-card-sub">Last run info</div>
+      </div>
+    </section>
+
+    <!-- Account & Workspace Card -->
+    <section id="account-section" class="card account-card" aria-label="Account and workspace">
+      <div class="account-card-row">
+        <div class="account-identity">
+          <span id="account-card-avatar" class="user-avatar user-avatar-lg" aria-hidden="true">
+            <svg class="user-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2.25c-4.42 0-8 2.24-8 5v1.25h16v-1.25c0-2.76-3.58-5-8-5z"/>
+            </svg>
+          </span>
+          <div>
+            <div class="account-name-row">
+              <strong id="account-card-name">Local Guest Workspace</strong>
+              <span id="account-card-badge" class="badge badge-mode-resume">Single-User Mode</span>
+            </div>
+            <div id="account-card-email" class="muted account-email">Not signed in &mdash; configure PostgreSQL &amp; OAuth to enable isolated multi-user accounts.</div>
+          </div>
+        </div>
+        <div class="account-actions">
+          <a id="account-signin-btn" class="btn btn-sm btn-primary" href="/login?next=%2Fpreferences">Sign In / Create Account</a>
+          <button id="account-logout-btn" type="button" class="btn btn-sm btn-danger-ghost" hidden>Sign Out</button>
+        </div>
       </div>
     </section>
 

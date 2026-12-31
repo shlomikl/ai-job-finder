@@ -571,6 +571,33 @@ def _render_job_row_pair(item: MatchedJob) -> str:
     """
 
 
+def _render_user_account_controls() -> str:
+    return (
+        '<a id="auth-signin-link" class="btn btn-sm user-signin-btn" href="/login" title="Sign in or manage your account">'
+        '<svg class="user-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+        '<path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2.25c-4.42 0-8 2.24-8 5v1.25h16v-1.25c0-2.76-3.58-5-8-5z"/>'
+        "</svg>"
+        "<span>Sign In</span>"
+        "</a>"
+        '<details id="auth-user-menu" class="user-menu" hidden>'
+        '<summary class="btn btn-sm user-menu-trigger" aria-label="Account menu">'
+        '<span id="auth-user-avatar" class="user-avatar" aria-hidden="true">?</span>'
+        '<span id="auth-user-pill" class="user-menu-name">Account</span>'
+        '<span class="user-menu-caret" aria-hidden="true">&#9662;</span>'
+        "</summary>"
+        '<div class="user-menu-dropdown" role="menu">'
+        '<div class="user-menu-header">'
+        '<strong id="auth-user-dropdown-name">Signed in</strong>'
+        '<span id="auth-user-email" class="muted"></span>'
+        "</div>"
+        '<a class="user-menu-item" href="/preferences" role="menuitem">Preferences &amp; Filters</a>'
+        '<a class="user-menu-item" href="/#ai-resume-panel" role="menuitem">AI Resume &amp; LLM Keys</a>'
+        '<button id="auth-logout-btn" type="button" class="user-menu-item user-menu-danger" role="menuitem">Sign Out</button>'
+        "</div>"
+        "</details>"
+    )
+
+
 def _render_warnings_box(warnings: list[str]) -> str:
     if not warnings:
         return ""
@@ -703,9 +730,9 @@ def render_index_html(report: PipelineReport) -> str:
       <nav class="nav-actions" aria-label="Primary navigation">
         <a class="btn btn-primary" href="index.html">Matches ({total_jobs})</a>
         <a class="btn" href="market-insights.html">Market Insights</a>
-        <a class="btn" href="#ai-resume-panel">AI Resume &amp; Gemini</a>
-        <span id="auth-user-pill" class="badge badge-mode-resume" hidden></span>
-        <button id="auth-logout-btn" type="button" class="btn btn-sm" hidden>Sign Out</button>
+        <a class="btn" href="/preferences" data-preferences-link>Preferences</a>
+        <a class="btn" href="#ai-resume-panel">AI Resume &amp; LLM</a>
+        {_render_user_account_controls()}
         <button type="button" class="btn theme-toggle" data-theme-toggle data-label-dark="Dark" data-label-light="Light" aria-pressed="false">Dark</button>
       </nav>
     </div>
@@ -1162,6 +1189,7 @@ def render_market_insights_html(report: PipelineReport) -> str:
         <a class="btn" href="index.html">&larr; Back to Matches</a>
         <a class="btn btn-primary" href="market-insights.html">Market Insights</a>
         <a class="btn" href="/preferences" data-preferences-link>Preferences</a>
+        {_render_user_account_controls()}
         <button type="button" class="btn theme-toggle" data-theme-toggle data-label-dark="Dark" data-label-light="Light" aria-pressed="false">Dark</button>
       </nav>
     </div>

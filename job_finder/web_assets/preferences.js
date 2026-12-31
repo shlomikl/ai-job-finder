@@ -556,8 +556,59 @@
   });
 
   function initAuthControls() {
+    const signInLink = document.getElementById("auth-signin-link");
+    const userMenu = document.getElementById("auth-user-menu");
+    const avatarEl = document.getElementById("auth-user-avatar");
     const pill = document.getElementById("auth-user-pill");
+    const ddName = document.getElementById("auth-user-dropdown-name");
+    const ddEmail = document.getElementById("auth-user-email");
     const logoutBtn = document.getElementById("auth-logout-btn");
+
+    const cardAvatar = document.getElementById("account-card-avatar");
+    const cardName = document.getElementById("account-card-name");
+    const cardEmail = document.getElementById("account-card-email");
+    const cardBadge = document.getElementById("account-card-badge");
+    const cardSignInBtn = document.getElementById("account-signin-btn");
+    const cardLogoutBtn = document.getElementById("account-logout-btn");
+
+    function initialsFor(label) {
+      const cleaned = String(label || "").trim();
+      if (!cleaned) return "?";
+      const parts = cleaned.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        return (parts[0][0] + parts[1][0]).toUpperCase();
+      }
+      return cleaned.slice(0, 2).toUpperCase();
+    }
+
+    function doLogout(btn) {
+      if (btn) btn.disabled = true;
+      fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }).finally(function () {
+        window.location.href = "/login";
+      });
+    }
+
+    if (signInLink) {
+      signInLink.setAttribute("href", "/login?next=%2Fpreferences");
+    }
+
+    if (userMenu) {
+      document.addEventListener("click", function (ev) {
+        if (userMenu.open && !userMenu.contains(ev.target)) {
+          userMenu.open = false;
+        }
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && userMenu.open) {
+          userMenu.open = false;
+        }
+      });
+    }
+
     fetch("/api/auth/me")
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -565,27 +616,48 @@
           window.location.href = "/login?next=%2Fpreferences";
           return;
         }
-        if (!data || !data.authenticated || !data.user) return;
+        if (!data || !data.authenticated || !data.user) {
+          if (signInLink) signInLink.hidden = false;
+          if (userMenu) userMenu.hidden = true;
+          if (cardSignInBtn) cardSignInBtn.hidden = false;
+          if (cardLogoutBtn) cardLogoutBtn.hidden = true;
+          if (cardBadge) {
+            cardBadge.textContent = data && data.auth_required ? "Sign in required" : "Single-User Mode";
+          }
+          return;
+        }
+        const label = data.user.display_name || data.user.email || "Signed in";
+        const email = data.user.email || "";
+        const initials = initialsFor(label);
+
+        if (signInLink) signInLink.hidden = true;
+        if (userMenu) userMenu.hidden = false;
+        if (avatarEl) avatarEl.textContent = initials;
         if (pill) {
-          pill.textContent = data.user.display_name || data.user.email || "Signed in";
-          pill.title = data.user.email || "";
-          pill.hidden = false;
+          pill.textContent = label;
+          pill.title = email;
+        }
+        if (ddName) ddName.textContent = label;
+        if (ddEmail) ddEmail.textContent = email;
+
+        if (cardAvatar) cardAvatar.textContent = initials;
+        if (cardName) cardName.textContent = label;
+        if (cardEmail) cardEmail.textContent = email || "Isolated user workspace active";
+        if (cardBadge) {
+          cardBadge.textContent = "Signed In";
+          cardBadge.className = "badge badge-mode-finetuned";
+        }
+        if (cardSignInBtn) cardSignInBtn.hidden = true;
+        if (cardLogoutBtn) {
+          cardLogoutBtn.hidden = false;
+          cardLogoutBtn.addEventListener("click", function () { doLogout(cardLogoutBtn); });
         }
         if (logoutBtn) {
-          logoutBtn.hidden = false;
-          logoutBtn.addEventListener("click", function () {
-            fetch("/api/auth/logout", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({}),
-            }).finally(function () {
-              window.location.href = "/login";
-            });
-          });
+          logoutBtn.addEventListener("click", function () { doLogout(logoutBtn); });
         }
       })
       .catch(function () {
-        // Ignore offline errors
+        if (signInLink) signInLink.hidden = false;
       });
   }
 })();

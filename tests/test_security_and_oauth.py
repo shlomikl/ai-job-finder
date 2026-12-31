@@ -432,6 +432,32 @@ class TestSecurityHardening(unittest.TestCase):
         with self.assertRaises(OAuthError):
             store.consume_state("google", state2, binding2)
 
+    def test_topbar_account_menu_and_preferences_link(self) -> None:
+        from job_finder.models import DedupStats, PipelineReport, ResumeProfile, SearchPreferences
+        from job_finder.report_generator import render_index_html, render_market_insights_html
+
+        dummy_report = PipelineReport(
+            generated_at="2026-12-31T10:00:00Z",
+            mode="resume_only",
+            is_demo=False,
+            resume=ResumeProfile(source_file="cv.md", candidate_name="Alex"),
+            preferences=SearchPreferences(),
+            dedup_stats=DedupStats(),
+            matched_jobs=[],
+        )
+        for html_out in (render_index_html(dummy_report), render_market_insights_html(dummy_report)):
+            self.assertIn('id="auth-signin-link"', html_out)
+            self.assertIn('id="auth-user-menu"', html_out)
+            self.assertIn('href="/preferences"', html_out)
+
+        cookie, _ = self._register_and_cookie("ui-check@example.com")
+        st, _, raw = self._req("GET", "/preferences", cookie=cookie)
+        self.assertEqual(st, 200)
+        prefs_html = raw.decode("utf-8")
+        self.assertIn('id="auth-signin-link"', prefs_html)
+        self.assertIn('id="auth-user-menu"', prefs_html)
+        self.assertIn('id="account-section"', prefs_html)
+
 
 if __name__ == "__main__":
     unittest.main()

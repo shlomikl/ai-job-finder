@@ -2017,23 +2017,68 @@
      Authenticated User Controls (per-user workspace + Sign Out)
      ------------------------------------------------------------------------ */
   function initAuthControls() {
-    if (window.location.protocol === "file:") return;
+    const signInLink = document.getElementById("auth-signin-link");
+    const userMenu = document.getElementById("auth-user-menu");
+    const avatarEl = document.getElementById("auth-user-avatar");
     const pill = document.getElementById("auth-user-pill");
+    const ddName = document.getElementById("auth-user-dropdown-name");
+    const ddEmail = document.getElementById("auth-user-email");
     const logoutBtn = document.getElementById("auth-logout-btn");
-    if (!pill && !logoutBtn) return;
+
+    if (window.location.protocol === "file:") {
+      if (signInLink) signInLink.hidden = true;
+      if (userMenu) userMenu.hidden = true;
+      return;
+    }
+
+    function initialsFor(label) {
+      const cleaned = String(label || "").trim();
+      if (!cleaned) return "?";
+      const parts = cleaned.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) {
+        return (parts[0][0] + parts[1][0]).toUpperCase();
+      }
+      return cleaned.slice(0, 2).toUpperCase();
+    }
+
+    if (signInLink) {
+      const nextParam = encodeURIComponent(window.location.pathname || "/");
+      signInLink.setAttribute("href", "/login?next=" + nextParam);
+    }
+
+    if (userMenu) {
+      document.addEventListener("click", function (ev) {
+        if (userMenu.open && !userMenu.contains(ev.target)) {
+          userMenu.open = false;
+        }
+      });
+      document.addEventListener("keydown", function (ev) {
+        if (ev.key === "Escape" && userMenu.open) {
+          userMenu.open = false;
+        }
+      });
+    }
 
     fetch("/api/auth/me")
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data || !data.authenticated || !data.user) return;
+        if (!data || !data.authenticated || !data.user) {
+          if (signInLink) signInLink.hidden = false;
+          if (userMenu) userMenu.hidden = true;
+          return;
+        }
         const label = data.user.display_name || data.user.email || "Signed in";
+        const email = data.user.email || "";
+        if (signInLink) signInLink.hidden = true;
+        if (userMenu) userMenu.hidden = false;
+        if (avatarEl) avatarEl.textContent = initialsFor(label);
         if (pill) {
           pill.textContent = label;
-          pill.title = data.user.email || "";
-          pill.hidden = false;
+          pill.title = email;
         }
+        if (ddName) ddName.textContent = label;
+        if (ddEmail) ddEmail.textContent = email;
         if (logoutBtn) {
-          logoutBtn.hidden = false;
           logoutBtn.addEventListener("click", function () {
             logoutBtn.disabled = true;
             fetch("/api/auth/logout", {
@@ -2047,7 +2092,7 @@
         }
       })
       .catch(function () {
-        // Ignore if server offline
+        if (signInLink) signInLink.hidden = false;
       });
   }
 
