@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   One-command Fly.io deployment helper for RolePulse (https://rolepulse.app).
 #>
@@ -67,7 +67,7 @@ if (-not $SkipDb) {
   $attachRes = Invoke-FlyCheck @("postgres", "attach", $DbName, "--app", $AppName)
   if ($attachRes.ExitCode -ne 0) {
     if ($attachRes.Output -match "already exists|already attached|DATABASE_URL") {
-      Write-Host "Postgres '$DbName' already attached to '$AppName' — continuing." -ForegroundColor Green
+      Write-Host "Postgres '$DbName' already attached to '$AppName' - continuing." -ForegroundColor Green
     } else {
       Write-Host $attachRes.Output -ForegroundColor Yellow
       Write-Host "Warning: postgres attach returned exit code $($attachRes.ExitCode); continuing." -ForegroundColor Yellow
