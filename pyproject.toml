@@ -22,3 +22,9 @@ rolepulse = "job_finder.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["job_finder*"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.package-data]
+job_finder = ["web_assets/*"]
