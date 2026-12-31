@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   One-command Fly.io deployment helper for RolePulse (https://rolepulse.app).
 #>
@@ -28,9 +28,26 @@ if (-not $fly) {
 }
 $flyExe = $fly.Source
 
+# PowerShell 5.1 treats native stderr with $ErrorActionPreference="Stop" + redirection as a terminating error.
+function Invoke-FlyCheck {
+  param([string[]]$FlyArgs)
+  $prevPref = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $out = & $flyExe @FlyArgs 2>&1
+    $code = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $prevPref
+  }
+  return [pscustomobject]@{
+    ExitCode = $code
+    Output   = (($out | ForEach-Object { "$_" }) -join "`n")
+  }
+}
+
 # 1. Create app if it does not exist yet
-& $flyExe status --app $AppName *> $null
-if ($LASTEXITCODE -ne 0) {
+$appStatus = Invoke-FlyCheck @("status", "--app", $AppName)
+if ($appStatus.ExitCode -ne 0) {
   Write-Host "Creating Fly.io app '$AppName'..." -ForegroundColor Cyan
   & $flyExe apps create $AppName
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -40,20 +57,27 @@ if ($LASTEXITCODE -ne 0) {
 
 # 2. Provision and attach PostgreSQL unless skipped
 if (-not $SkipDb) {
-  & $flyExe status --app $DbName *> $null
-  if ($LASTEXITCODE -ne 0) {
+  $dbStatus = Invoke-FlyCheck @("status", "--app", $DbName)
+  if ($dbStatus.ExitCode -ne 0) {
     Write-Host "Creating Fly Postgres cluster '$DbName' in region '$Region'..." -ForegroundColor Cyan
     & $flyExe postgres create --name $DbName --region $Region --initial-cluster-size 1 --vm-size shared-cpu-1x --volume-size 1
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   }
   Write-Host "Attaching Postgres '$DbName' to '$AppName' (sets DATABASE_URL secret)..." -ForegroundColor Cyan
-  & $flyExe postgres attach $DbName --app $AppName
-  # Note: attach exits non-zero if DATABASE_URL already exists; continue gracefully
+  $attachRes = Invoke-FlyCheck @("postgres", "attach", $DbName, "--app", $AppName)
+  if ($attachRes.ExitCode -ne 0) {
+    if ($attachRes.Output -match "already exists|already attached|DATABASE_URL") {
+      Write-Host "Postgres '$DbName' already attached to '$AppName' — continuing." -ForegroundColor Green
+    } else {
+      Write-Host $attachRes.Output -ForegroundColor Yellow
+      Write-Host "Warning: postgres attach returned exit code $($attachRes.ExitCode); continuing." -ForegroundColor Yellow
+    }
+  }
 }
 
 # 3. Ensure persistent volume exists
-$volList = & $flyExe volumes list --app $AppName 2>$null
-if (-not ($volList -match "rolepulse_data")) {
+$volRes = Invoke-FlyCheck @("volumes", "list", "--app", $AppName)
+if (-not ($volRes.Output -match "rolepulse_data")) {
   Write-Host "Creating persistent volume 'rolepulse_data' (3GB) in '$Region'..." -ForegroundColor Cyan
   & $flyExe volumes create rolepulse_data --app $AppName --region $Region --size 3 --yes
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -107,7 +131,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # 6. Optionally add custom domain certificate & show DNS records
 if ($AddDomain -and $Domain) {
   Write-Host "Requesting TLS certificate for '$Domain'..." -ForegroundColor Cyan
-  & $flyExe certs add $Domain --app $AppName
+  $certRes = Invoke-FlyCheck @("certs", "add", $Domain, "--app", $AppName)
+  if ($certRes.ExitCode -ne 0 -and -not ($certRes.Output -match "already exists")) {
+    Write-Host $certRes.Output -ForegroundColor Yellow
+  }
   Write-Host "`n=== Fly.io Public IPs (add A / AAAA records at your DNS registrar) ===" -ForegroundColor Green
   & $flyExe ips list --app $AppName
   Write-Host "`n=== Certificate Verification Status ===" -ForegroundColor Green
