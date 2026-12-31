@@ -11,7 +11,7 @@ from typing import Any
 
 APP_NAME = "RolePulse"
 APP_DEFAULT_DOMAIN = "rolepulse.app"
-APP_TAGLINE = "AI Job Matching, Hourly Sync & Bilingual Interview Prep"
+APP_TAGLINE = "Your Friendly AI Job Finder"
 
 DEFAULT_SETTINGS_PATH = Path("config") / "settings.json"
 DEFAULT_PREFERENCES_PATH = Path("config") / "preferences.json"

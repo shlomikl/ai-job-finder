@@ -269,6 +269,23 @@ class TestResumeParser(unittest.TestCase):
             self.assertIn("pip install pypdf", msg)
             self.assertIn(".docx", msg)
 
+    def test_discover_ignores_cover_letters_and_name_skips_salutations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            cv = root / "candidate_cv.txt"
+            cover = root / "cover letter - AITAN.docx"
+            cv.write_text("Dana Levi\nSenior Software Engineer\nPython, React", encoding="utf-8")
+            cover.write_text("Dear AITAN Hiring Team,\nI am excited to apply.", encoding="utf-8")
+            os.utime(cv, (1_700_000_000, 1_700_000_000))
+            os.utime(cover, (1_700_010_000, 1_700_010_000))
+
+            discovered = discover_latest_resume(root)
+            self.assertIsNotNone(discovered)
+            self.assertEqual(discovered.name, "candidate_cv.txt")
+
+        profile = parse_resume_text("Dear AITAN Hiring Team,\nDana Levi\nSenior Python Engineer\n")
+        self.assertEqual(profile.candidate_name, "Dana Levi")
+
 
 if __name__ == "__main__":
     unittest.main()

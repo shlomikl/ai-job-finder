@@ -241,8 +241,15 @@ def extract_skills_from_text(text: str) -> list[str]:
     return found
 
 
+_COVER_LETTER_RE = re.compile(r"\b(?:cover[\s_\-]*letter|motivation[\s_\-]*letter)\b", re.IGNORECASE)
+_NON_NAME_HEADING_RE = re.compile(
+    r"^(?:dear\b|to whom\b|hello\b|hi\b|cover[\s_\-]*letter\b|curriculum vitae\b|resume\b|cv\b)",
+    re.IGNORECASE,
+)
+
+
 def discover_latest_resume(resumes_dir: str | Path = "resumes") -> Path | None:
-    """Find the most recently modified supported resume file in resumes/, ignoring README.md."""
+    """Find the most recently modified supported resume file in resumes/, ignoring README.md and cover letters."""
     directory = Path(resumes_dir)
     if not directory.exists() or not directory.is_dir():
         return None
@@ -252,6 +259,8 @@ def discover_latest_resume(resumes_dir: str | Path = "resumes") -> Path | None:
         if not item.is_file():
             continue
         if item.name.lower() == "readme.md":
+            continue
+        if _COVER_LETTER_RE.search(item.stem):
             continue
         if item.suffix.lower() in SUPPORTED_RESUME_EXTENSIONS:
             candidates.append(item)
@@ -328,6 +337,8 @@ def _extract_candidate_name(text: str) -> str:
         if not cleaned:
             continue
         if "@" in cleaned or "http" in cleaned.lower():
+            continue
+        if _NON_NAME_HEADING_RE.search(cleaned):
             continue
         words = cleaned.split()
         if 1 <= len(words) <= 5 and len(cleaned) <= 60:
